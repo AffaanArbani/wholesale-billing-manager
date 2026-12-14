@@ -148,6 +148,8 @@ This app replaces the notebook with something just as quick to use, but searchab
 | **Works completely offline**: make bills, take payments, attach challan photos without Wi-Fi or internet | Take orders at the market, the godown or a buyer's shop |
 | Installs from the browser to the **Home Screen** (no App Store, no Play Store) | Free, quick to install, no developer account needed |
 | Same main features as the laptop: new bill, bills list with filters, bill details, payments, delivery updates, edit and delete, customers, charts | No need to "wait till I'm at the laptop" |
+| **Print / share Final Bill and MEMO PDFs from the phone, even offline** (same design as the laptop) | Hand over or WhatsApp a proper bill on the spot, with no laptop needed |
+| Challan photos and PDFs are **saved on the phone** at each sync | Old challans open anywhere, even on mobile data |
 | **Share bill summary** (copy or share sheet, ready for WhatsApp) | Send the buyer their bill or balance in a couple of taps |
 | Its own **login**, kept for 12 hours | A lost or borrowed phone doesn't expose your data |
 

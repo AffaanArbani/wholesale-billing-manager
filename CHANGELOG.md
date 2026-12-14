@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.0
+- **Phone makes Rough Estimate (MEMO) and Final Bill PDFs by itself**, offline (on mobile data or no network), in the same memo-pad design as the laptop. Share them to WhatsApp, print, or save them to the phone. This also works for bills not yet synced.
+- **Challan photos and PDFs are saved on the phone** during each sync, so they open without Wi-Fi. Before, they showed a black screen when away from the shop.
+- Shop details (address, phone, GSTIN, footer, paper size) are sent to the phone for its PDFs.
+
 ## 2.1.0
 - **Phone app sync built into the laptop app** (new *Phone App* page). The separate Sync program is no longer needed, and laptop screens refresh automatically when the phone syncs.
 - Phone number is optional. Without a phone, the same buyer name is treated as the same buyer, and a phone can be added later (*Edit details*).
