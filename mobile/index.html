@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FFFFFF">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="amenaExim">
+<meta name="format-detection" content="telephone=no">
+<title>amenaExim</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="login" class="hidden"></div>
+<div id="app" class="hidden">
+  <header id="top">
+    <button class="back hidden" aria-label="Back"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h1>amenaExim</h1>
+    <button id="syncpill" onclick="A.go('#more')"><span class="dot"></span>…</button>
+  </header>
+  <main id="view"></main>
+  <nav id="tabs">
+    <button data-tab="home" data-icon="home">Home</button>
+    <button data-tab="bills" data-icon="bills">Bills</button>
+    <button data-tab="new" class="add">New Bill</button>
+    <button data-tab="customers" data-icon="users">Customers</button>
+    <button data-tab="more" data-icon="more">More</button>
+  </nav>
+</div>
+<script src="store.js"></script>
+<script src="sync.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

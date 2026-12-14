@@ -1,0 +1,7 @@
+customtkinter==5.2.2
+openpyxl==3.1.5
+pillow>=10.0
+fpdf2>=2.8
+pyinstaller>=6.10
+cryptography>=42
+qrcode>=7.4
