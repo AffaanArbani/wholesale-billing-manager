@@ -39,7 +39,7 @@ def hostname() -> str:
 
 def local_ips() -> list:
     """IPv4 addresses of this computer on the local network (best effort, no internet needed)."""
-    ips = []
+    ips, routed = [], set()
     for target in ("10.255.255.255", "192.168.255.255", "172.31.255.255", "8.8.8.8"):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
@@ -47,6 +47,7 @@ def local_ips() -> list:
             ip = s.getsockname()[0]
             if ip and not ip.startswith("127.") and ip not in ips:
                 ips.append(ip)
+                routed.add(ip)
         except OSError:
             pass
         finally:
@@ -58,8 +59,13 @@ def local_ips() -> list:
                 ips.append(ip)
     except OSError:
         pass
-    # prefer typical home / shop Wi-Fi ranges first
-    ips.sort(key=lambda i: (not i.startswith("192.168."), not i.startswith("10."), i))
+    # Prefer the adapter Windows actually routes through (normally the Wi-Fi), then typical
+    # home / shop ranges. Known virtual adapters (VirtualBox, Docker / WSL, VPN ranges) go last.
+    def virtual(i):
+        return (i.startswith(("192.168.56.", "192.168.99.", "10.0.75.", "100.")) or
+                (i.startswith("172.") and 16 <= int(i.split(".")[1]) <= 31))
+    ips.sort(key=lambda i: (virtual(i), i not in routed, not i.startswith("192.168."),
+                            not i.startswith("10."), i))
     return ips
 
 

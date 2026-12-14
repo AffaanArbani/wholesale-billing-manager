@@ -128,11 +128,13 @@ class PhoneView(ctk.CTkFrame):
         self.app_urls = ctk.CTkLabel(info, text="", font=font(13, "bold"), text_color=C["primary"],
                                      justify="left", anchor="w")
         self.app_urls.pack(anchor="w", padx=20, pady=(8, 8))
-        ctk.CTkLabel(info, text="Keep amenaExim open (you can minimise it) while the phone syncs. "
-                                "If Windows asks about the firewall, tick Private networks and click "
-                                "Allow. Your home / shop Wi-Fi should be a Private network in Windows.",
+        ctk.CTkLabel(info, text="Keep amenaExim open (you can minimise it) while the phone syncs.\n"
+                                "Phone can't open the page? Windows Firewall is usually blocking it: "
+                                "click the button below and choose Yes.",
                      font=font(12), text_color=C["text_muted"], wraplength=380,
-                     justify="left").pack(anchor="w", padx=20, pady=(0, 16))
+                     justify="left").pack(anchor="w", padx=20, pady=(0, 8))
+        secondary_button(info, "Allow through Windows Firewall", command=self.allow_firewall,
+                         icon_name="check", width=260, height=36).pack(anchor="w", padx=20, pady=(0, 16))
 
         # activity
         act = Card(self)
@@ -174,8 +176,14 @@ class PhoneView(ctk.CTkFrame):
                                       border_color=C["border_strong"])
             setup = ps.server.setup_urls
             apps = ps.server.app_urls
-            self.setup_url.configure(text=setup[0] if setup else "No Wi-Fi network found – connect "
-                                                                 "the laptop to Wi-Fi and press Turn Off / Start.")
+            if setup:
+                txt = setup[0]
+                others = [u for u in setup[1:] if ".local" not in u][:3]
+                if others:
+                    txt += "\nIf that doesn't open on the phone, try:\n" + "\n".join(others)
+            else:
+                txt = "No Wi-Fi network found – connect the laptop to Wi-Fi and press Turn Off / Start."
+            self.setup_url.configure(text=txt)
             self.app_urls.configure(text="\n".join(apps[:3]))
             if setup and setup[0] != self._qr_url:
                 self._make_qr(setup[0])
@@ -188,6 +196,37 @@ class PhoneView(ctk.CTkFrame):
             self.setup_url.configure(text="(start phone sync to see the address)")
             self.app_urls.configure(text="–")
         self._refresh_log()
+
+    def allow_firewall(self):
+        """Add an inbound Windows Firewall rule for the phone ports (Windows asks for permission)."""
+        import sys
+        from ui.widgets import show_error, show_info
+        if sys.platform != "win32":
+            show_info(self, "Windows only", "This button is for Windows laptops.")
+            return False
+        from sync.sync_server import HTTPS_PORT, SETUP_PORT
+        name = f"{config.APP_NAME} phone sync"
+        ports = f"{HTTPS_PORT},{SETUP_PORT}"
+        args = (f'/c netsh advfirewall firewall delete rule name="{name}" >nul 2>&1 & '
+                f'netsh advfirewall firewall add rule name="{name}" dir=in action=allow protocol=TCP '
+                f'localport={ports} profile=any')
+        try:
+            import ctypes
+            rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", "cmd.exe", args, None, 0)
+        except Exception as exc:                # noqa: BLE001
+            log.exception("firewall rule failed")
+            show_error(self, "Could not change the firewall", str(exc))
+            return False
+        if rc <= 32:
+            show_error(self, "Firewall not changed",
+                       "Windows did not allow the change (Yes was not clicked, or this account is not "
+                       "an administrator). You can also allow it manually: Start › \u201cAllow an app through "
+                       "Windows Firewall\u201d › tick amenaExim for Private and Public.")
+            return False
+        show_info(self, "Firewall updated",
+                  f"The phone can now reach this laptop on ports {ports}. Try opening the setup page "
+                  "on the phone again.")
+        return True
 
     def _make_qr(self, url):
         try:

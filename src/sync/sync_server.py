@@ -101,7 +101,8 @@ class AppHandler(_Handler):
         try:
             if url.path == "/api/ping":
                 return self._send(200, {"ok": True, "app": config.APP_NAME,
-                                        "version": config.APP_VERSION, "host": certs.hostname()})
+                                        "version": config.APP_VERSION, "host": certs.hostname(),
+                                        "epoch": svc.epoch()})
             if url.path.startswith("/api/"):
                 if not svc.check_token(self._token(q)):
                     return self._send(401, {"error": "Please log in again."})
@@ -116,6 +117,13 @@ class AppHandler(_Handler):
                     ctype = mimetypes.guess_type(a["file_name"])[0] or "application/octet-stream"
                     return self._send(200, bytes(a["data"]), ctype,
                                       {"Content-Disposition": f'inline; filename="{_ascii(a["file_name"])}"',
+                                       "Cache-Control": "private, max-age=86400"})
+                if len(parts) == 3 and parts[1] == "docs":
+                    d = svc.bill_doc(parts[2])
+                    if not d:
+                        return self._send(404, {"error": "Saved bill not found."})
+                    return self._send(200, bytes(d["data"]), "application/pdf",
+                                      {"Content-Disposition": f'inline; filename="{_ascii(d["file_name"])}"',
                                        "Cache-Control": "private, max-age=86400"})
                 if len(parts) == 4 and parts[1] == "bills" and parts[3] == "pdf":
                     kind = (q.get("kind") or ["final"])[0]

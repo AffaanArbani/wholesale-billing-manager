@@ -53,7 +53,8 @@ CREATE TABLE IF NOT EXISTS sync_map (
 
 TOKEN_DAYS = 120
 OP_KINDS = {"create_bill", "update_bill", "add_payment", "delete_payment", "delete_bill",
-            "delete_item", "set_delivery", "add_attachment", "delete_attachment", "update_customer"}
+            "delete_item", "set_delivery", "add_attachment", "delete_attachment", "update_customer",
+            "add_bill_doc", "delete_bill_doc"}
 
 
 class AuthError(Exception):
@@ -110,6 +111,11 @@ class SyncService:
         self._event(f"Phone logged in ({device})")
         return token
 
+    def epoch(self) -> str:
+        """Changes when the laptop's data is deleted (Delete all data): the phone then starts fresh."""
+        with self.lock:
+            return self.db.data_epoch()
+
     def check_token(self, token) -> bool:
         if not token:
             return False
@@ -143,6 +149,12 @@ class SyncService:
             for r in c.execute("SELECT attachment_id, bill_id, file_name, size_bytes FROM attachments "
                                "ORDER BY attachment_id"):
                 files.setdefault(r[1], []).append({"id": r[0], "name": r[2], "size": r[3]})
+            docs = {}
+            for r in c.execute("SELECT doc_id, bill_id, file_name, size_bytes, total, paid, balance, created_at "
+                               "FROM bill_docs ORDER BY doc_id"):
+                docs.setdefault(r[1], []).append({"id": r[0], "name": r[2], "size": r[3], "total": float(r[4] or 0),
+                                                  "paid": float(r[5] or 0), "balance": float(r[6] or 0),
+                                                  "created": r[7]})
             client_ids = {r[1]: r[0] for r in c.execute("SELECT client_id, bill_id FROM sync_map")}
             bills = []
             for r in c.execute("SELECT bill_id, bill_no, customer_id, party_name, bill_date, "
@@ -153,10 +165,13 @@ class SyncService:
                               "dispatch": r[7] or "", "notes": r[8] or "", "created": r[9],
                               "client_id": client_ids.get(r[0]),
                               "items": items.get(r[0], []), "payments": pays.get(r[0], []),
-                              "files": files.get(r[0], [])})
+                              "files": files.get(r[0], []), "docs": docs.get(r[0], [])})
             settings = self.db.get_settings()
-        return {"server_time": datetime.now().isoformat(timespec="seconds"),
+        return {"server_time": datetime.now().isoformat(timespec="seconds"), "epoch": settings.get("data_epoch", ""),
                 "shop": {"name": settings["shop_name"], "currency": config.CURRENCY_SYMBOL,
+                         "address": settings.get("shop_address", ""), "phone": settings.get("shop_phone", ""),
+                         "gstin": settings.get("shop_gstin", ""), "footer": settings.get("bill_footer", ""),
+                         "paper": settings.get("bill_paper") or config.DEFAULT_BILL_PAPER,
                          "warn_days": config.PENDING_WARN_DAYS, "alert_days": config.PENDING_ALERT_DAYS,
                          "max_files": config.MAX_ATTACHMENTS_PER_BILL,
                          "max_file_mb": config.MAX_ATTACHMENT_MB},
@@ -303,6 +318,23 @@ class SyncService:
     def _op_delete_attachment(self, d):
         self.db.delete_attachment(int(d.get("attachment_id") or 0))
         return {"label": "file removed"}
+
+    def _op_add_bill_doc(self, d):
+        bid = self._bill_id(d.get("bill"))
+        try:
+            data = base64.b64decode(d.get("data") or "", validate=True)
+        except (ValueError, TypeError):
+            raise ValidationError("The bill PDF was damaged while sending.")
+        self.db.add_bill_doc(bid, data, str(d.get("name") or ""), made_on="phone")
+        return {"label": "saved bill"}
+
+    def _op_delete_bill_doc(self, d):
+        self.db.delete_bill_doc(int(d.get("doc_id") or 0))
+        return {"label": "saved bill removed"}
+
+    def bill_doc(self, doc_id):
+        with self.lock:
+            return self.db.get_bill_doc(int(doc_id))
 
     # -- files ------------------------------------------------------------------
     def attachment(self, attachment_id):

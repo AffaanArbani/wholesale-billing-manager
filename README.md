@@ -13,7 +13,7 @@ It has a **Windows desktop app** for the office laptop and a **phone app (iPhone
 |---|---|
 | ![Dashboard](docs/screenshots/laptop_dashboard.png) | ![Bills & Udhaar](docs/screenshots/laptop_bills_udhaar.png) |
 
-| Phone: Home | Phone: New Bill | Phone: Bill | Printed Memo / Bill |
+| Phone: Home | Phone: New Bill | Phone: Bill | Printed Bill |
 |---|---|---|---|
 | ![](docs/screenshots/phone_home.png) | ![](docs/screenshots/phone_new_bill.png) | ![](docs/screenshots/phone_bill.png) | ![](docs/screenshots/memo_pdf.png) |
 
@@ -101,9 +101,10 @@ This app replaces the notebook with something just as quick to use, but searchab
 ### 5. Printed bills (PDF)
 | Feature | What it solves |
 |---|---|
-| **Rough Estimate (MEMO)**: a quick estimate showing Total / Received / Previous Balance / Net Due | Gives the buyer a clear picture of everything they owe |
-| **Final Bill** with Total / Paid / Balance and a signature area | A clean, professional bill to hand over or WhatsApp |
-| **Design based on a traditional memo pad** (lavender/pink boxes, "M/s." line, Rs. / P. columns, E. & O. E.) | Looks familiar to buyers, like the paper pads shops already use |
+| **Generate Bill → preview → Approve & Save**: the bill is kept with the order under **Saved Bills** | You check it before it's final, and every bill you gave is on record |
+| **Generate again after each payment**: the new bill lists every installment (date and amount); older versions stay as history | The buyer gets an up-to-date bill, and you keep a trail of what was billed when |
+| Totals: TOTAL / PAID / BALANCE, plus PREV. BAL. / NET DUE when the buyer owes on older bills, and a **PAID / PARTLY PAID / PENDING** stamp | Shows at a glance how much is still due |
+| **Memo-pad design** (lavender/pink boxes, "Bill To:", No. / Particulars / Qty / Rate / Amount, E. & O. E.) | Looks familiar to buyers, like the paper pads shops already use |
 | Shop name, address, phone, GST and footer set once in **Shop Details** | No retyping; every bill carries your details |
 | A5 or A4 paper | Fits whatever printer or pad size you use |
 
@@ -130,7 +131,8 @@ This app replaces the notebook with something just as quick to use, but searchab
 |---|---|
 | **Edit** bill details and items after saving | Fix wrong rates, quantities or names |
 | **Delete** an item or a whole bill when an order is cancelled | Cancelled orders don't inflate your sales or udhaar |
-| **Recycle Bin** with restore | A delete by mistake can be undone |
+| **Recycle Bin** with restore, Delete forever and Empty Recycle Bin | A delete by mistake can be undone, and old entries can be cleared |
+| **Delete buyer** (when they have no bills) and **Delete All Data (start fresh)**, with an automatic backup first and "type DELETE" to confirm | Start clean after testing, or remove old buyers, safely |
 
 ### 10. Backups and data safety
 | Feature | What it solves |
@@ -148,7 +150,7 @@ This app replaces the notebook with something just as quick to use, but searchab
 | **Works completely offline**: make bills, take payments, attach challan photos without Wi-Fi or internet | Take orders at the market, the godown or a buyer's shop |
 | Installs from the browser to the **Home Screen** (no App Store, no Play Store) | Free, quick to install, no developer account needed |
 | Same main features as the laptop: new bill, bills list with filters, bill details, payments, delivery updates, edit and delete, customers, charts | No need to "wait till I'm at the laptop" |
-| **Print / share Final Bill and MEMO PDFs from the phone, even offline** (same design as the laptop) | Hand over or WhatsApp a proper bill on the spot, with no laptop needed |
+| **Generate, preview, approve and print / share bills from the phone, even offline** (same design as the laptop) | Hand over or WhatsApp a proper bill on the spot, with no laptop needed |
 | Challan photos and PDFs are **saved on the phone** at each sync | Old challans open anywhere, even on mobile data |
 | **Share bill summary** (copy or share sheet, ready for WhatsApp) | Send the buyer their bill or balance in a couple of taps |
 | Its own **login**, kept for 12 hours | A lost or borrowed phone doesn't expose your data |
@@ -161,7 +163,7 @@ This app replaces the notebook with something just as quick to use, but searchab
 | Every change is applied **exactly once**, even if the connection drops mid-sync | No duplicate bills or payments |
 | The laptop **checks every phone entry** with the same rules as its own screens; anything rejected is shown on the phone with the reason | Bad data can't sneak in through the phone |
 | Laptop screens **refresh automatically** when the phone syncs | The office sees field entries within seconds |
-| **Phone App page** on the laptop: setup QR code, address, on/off switch, activity log | Setting up a phone means scanning a code |
+| **Phone App page** on the laptop: setup QR code, addresses, on/off switch, activity log, and an **Allow through Windows Firewall** button | Setting up a phone means scanning a code, and the usual firewall problem is fixed in one click |
 | Encrypted connection (HTTPS) using a private certificate made for your laptop | Data on the shop Wi-Fi can't be read by others on the network |
 
 ### 13. Login and security
@@ -177,7 +179,7 @@ This app replaces the notebook with something just as quick to use, but searchab
 
 1. **Morning, at the market:** take orders on the phone, offline. Make bills, note the amount received and snap the challan photo.
 2. **Back at the shop:** the phone joins the Wi-Fi and syncs by itself. The bills appear on the laptop.
-3. **Office:** print a Final Bill or MEMO, record payments as buyers pay, and mark orders delivered.
+3. **Office:** generate and print the bill, record payments as buyers pay (generate a new bill showing the installments), and mark orders delivered.
 4. **Evening:** open **Bills & Udhaar**, filter Pending and sort by oldest, then call the red ones. Close the app and it backs up automatically.
 5. **Month end:** export the month to Excel for the accountant.
 
@@ -253,7 +255,7 @@ wholesale-billing-manager/
 │   │   ├── database.py         SQLite schema, migrations, validation, all queries
 │   │   ├── backup.py           Backups, validated restore, automatic copies
 │   │   ├── excel_export.py     Excel / CSV export
-│   │   └── pdf_bills.py        Rough Estimate (MEMO) / Final Bill PDFs
+│   │   └── pdf_bills.py        Bill PDF (memo-pad design)
 │   ├── ui/                     Desktop screens and shared widgets
 │   │   ├── auth.py             Login
 │   │   ├── dashboard.py        Dashboard
@@ -286,7 +288,7 @@ wholesale-billing-manager/
 
 **Stack:** Python 3.12 · CustomTkinter (UI) · SQLite (database) · fpdf2 (PDFs) · openpyxl (Excel) · cryptography (certificates) · PyInstaller (EXE). The phone app is plain HTML/CSS/JavaScript with no framework.
 
-**Database:** tables `customers`, `bills`, `sales` (bill items), `payments`, `attachments` (stored as BLOBs so backups are complete), `deleted_log` (Recycle Bin) and `settings`, plus `sync_tokens`, `sync_ops` and `sync_map` for the phone. Foreign keys are enforced, every write is one transaction with `synchronous=FULL`, and all SQL is parameterised. The schema is versioned and upgraded automatically, with a safety copy taken first.
+**Database:** tables `customers`, `bills`, `sales` (bill items), `payments`, `attachments` (stored as BLOBs so backups are complete), `bill_docs` (approved bill PDFs), `deleted_log` (Recycle Bin) and `settings`, plus `sync_tokens`, `sync_ops` and `sync_map` for the phone. Foreign keys are enforced, every write is one transaction with `synchronous=FULL`, and all SQL is parameterised. The schema is versioned and upgraded automatically, with a safety copy taken first.
 
 **Phone sync:**
 1. The laptop serves the phone app and its API at `https://<laptop-ip>:8765`, plus a setup page at `http://<laptop-ip>:8766`.

@@ -77,8 +77,7 @@ class BillsPanel(ctk.CTkFrame):
             compound="left")
         mk("Open / Edit", self.open_selected, "edit").pack(side="left", padx=(8, 0), pady=6)
         mk("Add Payment", self.pay_selected, "wallet").pack(side="left", pady=6)
-        mk("Rough Estimate", self.rough_selected, "file").pack(side="left", pady=6)
-        mk("Final Bill", self.final_selected, "printer").pack(side="left", pady=6)
+        mk("Generate Bill", self.final_selected, "printer").pack(side="left", pady=6)
         mk("Challan Files", self.files_selected, "paperclip").pack(side="left", pady=6)
         mk("Delete", self.delete_selected, "trash", C["danger"], C["danger_soft"]).pack(
             side="left", pady=6)
@@ -118,13 +117,14 @@ class BillsPanel(ctk.CTkFrame):
             return r
         return None
 
-    def rough_selected(self, open_file=True):
+    def final_selected(self, open_file=True, approve=None):
+        """Generate Bill for the selected bill: preview, then Approve & Save."""
         bid = self._sel()
-        return BA.make_rough_pdf(self, self.app, bid, open_file) if bid else None
-
-    def final_selected(self, open_file=True):
-        bid = self._sel()
-        return BA.make_final_pdf(self, self.app, bid, open_file) if bid else None
+        if not bid:
+            return None
+        r = BA.generate_bill(self, self.app, bid, approve=approve, open_file=open_file)
+        self._changed()
+        return r
 
     def files_selected(self):
         bid = self._sel()

@@ -23,7 +23,7 @@ LOGIN_PASSWORD = "Admin@123"
 # ---------------------------------------------------------------------------
 APP_NAME = "amenaExim"
 APP_SUBTITLE = "Sales Manager"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 WINDOW_TITLE = f"{APP_NAME} | {APP_SUBTITLE}"
 
 # Currency shown in the app and in Excel exports.

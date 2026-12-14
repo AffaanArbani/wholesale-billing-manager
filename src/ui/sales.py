@@ -155,8 +155,8 @@ class SalesView(ctk.CTkFrame):
 
         btns = ctk.CTkFrame(form, fg_color="transparent")
         btns.grid(row=8, column=0, columnspan=4, sticky="ew", padx=24, pady=(10, 16))
-        secondary_button(btns, "Rough Estimate", command=self.rough_estimate, icon_name="file",
-                         width=160).pack(side="left")
+        ctk.CTkLabel(btns, text="After saving, open the bill (Bills & Udhaar) and click Generate Bill to print it.",
+                     font=font(11), text_color=C["text_muted"]).pack(side="left")
         self.save_btn = primary_button(btns, "Save Bill", command=self.save, icon_name="check",
                                        width=170)
         self.save_btn.pack(side="right")
@@ -479,53 +479,6 @@ class SalesView(ctk.CTkFrame):
         else:
             self.files_lbl.configure(text=f"Up to {config.MAX_ATTACHMENTS_PER_BILL} files")
             self.clear_files_btn.pack_forget()
-
-    # ------------------------------------------------------------------
-    # rough estimate (unsaved)
-    # ------------------------------------------------------------------
-    def rough_estimate(self):
-        items = list(self.items)
-        if not self._item_fields_empty():
-            pending = self._validate_item_fields()
-            if pending is None:
-                return None
-            items.append(pending)
-        if not items:
-            self.f_product.error("Add at least one item.")
-            return None
-        name = self.f_name.get().strip() or "Customer"
-        phone = self.f_phone.get().strip()
-        prev = 0.0
-        try:
-            cust = self.app.db.find_customer(name, normalize_phone_opt(phone))
-            if cust:
-                prev = self.app.db.previous_balance(cust["customer_id"])
-                name = self.f_name.get().strip() or cust["customer_name"]
-        except ValidationError:
-            pass
-        try:
-            bdate = parse_date(self.f_date.get(), "Bill date")
-        except ValidationError:
-            bdate = date.today()
-        try:
-            paid = parse_paid(self.f_paid.get())
-        except ValidationError:
-            paid = Decimal("0")
-        rows = [{"product_name": p, "quantity": q, "unit_price": pr, "amount": line_total(q, pr)}
-                for p, q, pr in items]
-        bill = {"bill_no": None, "bill_date": bdate.strftime(config.DB_DATE_FORMAT),
-                "customer_name": name, "phone_number": phone,
-                "total": sum((r["amount"] for r in rows), Decimal("0")), "paid": paid}
-        try:
-            from core.pdf_bills import rough_estimate_pdf
-            path = rough_estimate_pdf(bill, rows, prev, self.app.db.get_settings())
-        except (OSError, RuntimeError, ValueError) as exc:
-            log.exception("rough estimate failed")
-            show_error(self, "Could not create PDF", str(exc))
-            return None
-        open_path(path)
-        self.banner.show("Rough estimate created (not saved as a bill).", "info", seconds=5)
-        return path
 
     # ------------------------------------------------------------------
     # save

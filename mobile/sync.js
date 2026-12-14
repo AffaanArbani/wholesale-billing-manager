@@ -27,7 +27,7 @@ var A = window.A || (window.A = {});
       const to = withTimeout(4000);
       try {
         const r = await fetch(base + "/api/ping", { signal: to.signal, cache: "no-store" });
-        if (r.ok) { const j = await r.json(); if (j.ok) { await A.db.set("server", base); return base; } }
+        if (r.ok) { const j = await r.json(); if (j.ok) { await A.db.set("server", base); S.serverEpoch = j.epoch || ""; return base; } }
       } catch (e) { /* try the next address */ } finally { to.done(); }
     }
     return null;
@@ -123,6 +123,8 @@ var A = window.A || (window.A = {});
       case "delete_item": return "Delete item";
       case "set_delivery": return "Delivery: " + d.delivery + " – " + who;
       case "add_attachment": return "Challan file " + (d.name || "") + " – " + who;
+      case "add_bill_doc": return "Saved bill " + (d.name || "") + " – " + who;
+      case "delete_bill_doc": return "Remove saved bill";
       case "delete_attachment": return "Remove challan file";
       default: return op.kind;
     }
@@ -141,6 +143,15 @@ var A = window.A || (window.A = {});
         const base = await findServer();
         if (!base) { S.status = "offline"; S.message = "Laptop not found (not on shop Wi-Fi, or amenaExim is closed on the laptop)"; return false; }
         if (!(await A.db.get("token"))) { S.status = "auth"; S.message = "Log in once on the shop Wi-Fi to sync"; return false; }
+        // the laptop's data was deleted ("Delete all data"): drop this phone's copy and unsent changes too
+        const known = await A.db.get("epoch");
+        if (known !== undefined && known !== null && known !== (S.serverEpoch || "")) {
+          for (const st of ["outbox", "files", "issues"]) await A.db.clear(st);
+          await A.db.del("draft");
+          A.state.outbox = [];
+          S.message = "The laptop's data was cleared – starting fresh"; S.emit();
+        }
+        await A.db.set("epoch", S.serverEpoch || "");
         S.message = "Sending changes…"; S.emit();
         const ops = (await A.db.outbox()) || [];
         let batch = [], size = 0;
@@ -152,11 +163,11 @@ var A = window.A || (window.A = {});
             const r = rs[k], op = batch[k].op;
             if (!r || r.op_id !== batch[k].wire.op_id) throw new Error("Unexpected answer from the laptop. Will retry.");
             if (r.status === "ok") {
-              if (op.kind === "add_attachment" && op.data.fid) await A.db.delFile(op.data.fid);
+              if ((op.kind === "add_attachment" || op.kind === "add_bill_doc") && op.data.fid) await A.db.delFile(op.data.fid);
               await A.db.delOp(op.seq);
             } else if (r.status === "rejected") {
-              await A.db.addIssue({ when: new Date().toISOString(), what: describe(op), error: r.error, kind: op.kind, data: op.kind === "add_attachment" ? { name: op.data.name } : op.data });
-              if (op.kind === "add_attachment" && op.data.fid) await A.db.delFile(op.data.fid);
+              await A.db.addIssue({ when: new Date().toISOString(), what: describe(op), error: r.error, kind: op.kind, data: (op.kind === "add_attachment" || op.kind === "add_bill_doc") ? { name: op.data.name } : op.data });
+              if ((op.kind === "add_attachment" || op.kind === "add_bill_doc") && op.data.fid) await A.db.delFile(op.data.fid);
               await A.db.delOp(op.seq);
             } else {
               throw new Error(r.error || "The laptop could not save a change. Will retry.");
@@ -167,7 +178,7 @@ var A = window.A || (window.A = {});
         };
         for (const op of ops) {
           const wire = { op_id: op.op_id, kind: op.kind, data: Object.assign({}, op.data) };
-          if (op.kind === "add_attachment") {
+          if (op.kind === "add_attachment" || op.kind === "add_bill_doc") {
             const f = await A.db.file(op.data.fid);
             if (!f) { await A.db.delOp(op.seq); continue; }
             wire.data.data = await A.blobToB64(f.blob);
@@ -191,6 +202,7 @@ var A = window.A || (window.A = {});
         S.lastSync = new Date(); await A.db.set("last_sync", S.lastSync.toISOString());
         const issues = await A.db.issues();
         S.status = "idle"; S.message = issues.length ? issues.length + " change(s) refused – see Sync" : "";
+        cacheFiles(base);                          // in the background
         return true;
       } catch (e) {
         if (e.auth) { S.status = "auth"; S.message = "Log in again to sync"; await A.db.del("token"); }
@@ -205,15 +217,56 @@ var A = window.A || (window.A = {});
     return S.running;
   };
 
+  /* challan files: kept on the phone so they open without Wi-Fi.
+     Files added on the phone stay under their own id until synced; files from the laptop are saved as "att:<id>". */
+  // challan files are "att:<id>", saved bills are "doc:<id>"
+  const keyOf = f => f.fid || (f.doc ? "doc:" : "att:") + f.id;
+  const urlOf = f => (f.doc ? "/api/docs/" : "/api/files/") + f.id;
   A.fileUrl = async function (f) {
-    if (f.fid) { const x = await A.db.file(f.fid); return x ? URL.createObjectURL(x.blob) : null; }
-    const base = (await A.db.get("server")) || location.origin, t = await A.db.get("token");
-    return f.id ? base + "/api/files/" + f.id + "?t=" + encodeURIComponent(t || "") : null;
+    const x = await A.db.file(keyOf(f));
+    return x ? URL.createObjectURL(x.blob) : null;
   };
-  A.pdfUrl = async function (bill, kind) {
-    const base = (await A.db.get("server")) || location.origin, t = await A.db.get("token");
-    return base + "/api/bills/" + bill.id + "/pdf?kind=" + kind + "&t=" + encodeURIComponent(t || "");
+  async function downloadFile(base, f) {
+    const t = await A.db.get("token"), to = withTimeout(120000);
+    try {
+      const r = await fetch(base + urlOf(f), { cache: "no-store", signal: to.signal,
+        headers: t ? { Authorization: "Bearer " + t } : {} });
+      if (!r.ok) return null;
+      const blob = await r.blob();
+      const rec = { fid: keyOf(f), blob, name: f.name, type: blob.type || r.headers.get("Content-Type") || "" };
+      await A.db.putFile(rec);
+      return rec;
+    } finally { to.done(); }
+  }
+  /* open a file now: from the phone if saved, otherwise try the laptop */
+  A.getFileBlob = async function (f) {
+    const x = await A.db.file(keyOf(f));
+    if (x) return x;
+    if (!f.id) return null;
+    const base = await findServer();
+    if (!base) return null;
+    try { return await downloadFile(base, f); } catch (e) { return null; }
   };
+  /* after each sync: download challan files the phone doesn't have yet, remove ones deleted on the laptop */
+  let caching = false;
+  async function cacheFiles(base) {
+    if (caching) return; caching = true;
+    try {
+      const want = new Map();
+      (A.state.model.bills || []).forEach(b => {
+        (b.files || []).forEach(f => { if (f.id) want.set("att:" + f.id, f); });
+        (b.docs || []).forEach(d => { if (d.id) want.set("doc:" + d.id, Object.assign({ doc: true }, d)); });
+      });
+      const have = new Set(await A.db.fileKeys());
+      for (const k of have) if (/^(att|doc):/.test(String(k)) && !want.has(k)) await A.db.delFile(k);
+      let n = 0;
+      for (const [k, f] of want) {
+        if (have.has(k)) continue;
+        try { if (await downloadFile(base, f)) n++; } catch (e) { break; }      // lost Wi-Fi: try again next sync
+      }
+      if (n) { S.message = n + " file" + (n > 1 ? "s" : "") + " saved on this phone"; S.emit(); }
+    } finally { caching = false; }
+  }
 
   /* auto sync: on start, when the network returns, every minute while open */
   window.addEventListener("online", () => S.soon());

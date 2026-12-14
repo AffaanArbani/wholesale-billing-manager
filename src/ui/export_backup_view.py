@@ -9,12 +9,12 @@ from tkinter import filedialog
 import customtkinter as ctk
 
 from core import config
-from core.backup import create_backup, default_backup_filename, restore_backup
+from core.backup import create_backup, default_backup_filename, restore_backup, safety_backup
 from core.database import ValidationError, format_amount, validate_backup_file
 from core.excel_export import default_export_filename, export_sales
-from ui.widgets import (C, Card, DataTable, Field, IconTile, PageHeader, SectionTitle, ask_confirm,
-                     auto_wrap, combo, danger_button, font, open_path, primary_button,
-                     secondary_button, show_error, show_info, show_success)
+from ui.widgets import (C, Card, DataTable, Field, IconTile, Modal, PageHeader, SectionTitle, ask_confirm,
+                     auto_wrap, combo, danger_button, font, footer_bar, link_button, open_path,
+                     primary_button, secondary_button, show_error, show_info, show_success)
 
 log = logging.getLogger("amenaExim.data")
 
@@ -87,6 +87,14 @@ class ExportBackupView(ctk.CTkFrame):
         self._build_settings(lower)
         self._build_recycle(lower)
 
+        OptionRow(self, "trash", "Delete All Data (start fresh)",
+                  "Remove every bill, item, payment, challan file, buyer and Recycle Bin entry. "
+                  "Shop details are kept. A backup is saved automatically first, so it can be undone "
+                  "with Restore. The phone app is cleared too at its next sync.",
+                  lambda p: danger_button(p, "Delete All Data", command=self.delete_all_data,
+                                          icon_name="trash", width=190),
+                  color=C["danger"], soft=C["danger_soft"]).grid(row=6, column=0, sticky="ew", pady=(16, 0))
+
     # -- shop details --------------------------------------------------------
     def _build_settings(self, parent):
         card = Card(parent)
@@ -155,6 +163,12 @@ class ExportBackupView(ctk.CTkFrame):
                      "Deleted bills, items, payments and files").pack(side="left")
         primary_button(head, "Restore", command=self.restore_deleted, icon_name="restore",
                        width=120, height=36).pack(side="right")
+        foot = ctk.CTkFrame(card, fg_color="transparent")
+        foot.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 12))
+        link_button(foot, "Delete forever", self.purge_deleted, "trash", width=130,
+                    color=C["danger"], hover=C["danger_soft"]).pack(side="left")
+        link_button(foot, "Empty Recycle Bin", self.empty_bin, "trash", width=160,
+                    color=C["danger"], hover=C["danger_soft"]).pack(side="right")
         self.bin = DataTable(card, [
             ("when", "Deleted On", 150, "w", False),
             ("kind", "Type", 84, "w", False),
@@ -201,6 +215,66 @@ class ExportBackupView(ctk.CTkFrame):
         self.load_bin()
         show_success(self, "Restored", msg)
         return msg
+
+    def purge_deleted(self, group_id=None, confirmed=None):
+        gid = group_id or self.bin.selected_id()
+        if not gid:
+            show_info(self, "Select an entry", "Click an entry in the Recycle Bin first.")
+            return False
+        row = next((r for r in self.bin_rows if r["group_id"] == int(gid)), None)
+        if confirmed is None:
+            confirmed = ask_confirm(self, "Delete forever?",
+                                    f"{row['summary'] if row else ''}\n\nIt can no longer be restored.",
+                                    confirm_text="Delete forever", danger=True)
+        if not confirmed:
+            return False
+        self.app.db.purge_deleted(int(gid))
+        self.load_bin()
+        return True
+
+    def empty_bin(self, confirmed=None):
+        if not self.bin_rows:
+            show_info(self, "Recycle Bin is empty", "There is nothing to delete.")
+            return 0
+        if confirmed is None:
+            confirmed = ask_confirm(self, "Empty the Recycle Bin?",
+                                    f"Delete all {len(self.bin_rows):,} entries in the Recycle Bin for good?"
+                                    "\n\nThey can no longer be restored.",
+                                    confirm_text="Empty Recycle Bin", danger=True)
+        if not confirmed:
+            return 0
+        n = self.app.db.empty_recycle_bin()
+        self.load_bin()
+        show_success(self, "Recycle Bin emptied", f"{n:,} entr{'y' if n == 1 else 'ies'} deleted for good.")
+        return n
+
+    def delete_all_data(self, typed=None):
+        s = self.app.db.stats()
+        if typed is None:
+            typed = TypeToConfirm(self, s).show()
+        if (typed or "").strip().upper() != "DELETE":
+            return None
+        try:
+            safety = safety_backup(self.app.db, "PreDeleteAll")
+        except (OSError, sqlite3.Error, ValidationError) as exc:
+            log.exception("safety backup before delete-all failed")
+            show_error(self, "Nothing was deleted",
+                       "The automatic backup could not be saved, so your data was not deleted.",
+                       detail=str(exc))
+            return None
+        try:
+            self.app.db.delete_all_data()
+        except sqlite3.Error as exc:
+            log.exception("delete all failed")
+            show_error(self, "Could not delete", "Your data could not be deleted.", detail=str(exc))
+            return None
+        log.info("All data deleted; backup at %s", safety)
+        self.app.after_restore()
+        self.on_show()
+        show_success(self, "All data deleted",
+                     "You are starting fresh. The phone app will be cleared at its next sync.",
+                     detail=f"Backup of the deleted data (use Restore to bring it back):\n{safety}")
+        return safety
 
     def on_show(self):
         s = self.app.db.stats()
@@ -287,7 +361,8 @@ class ExportBackupView(ctk.CTkFrame):
                 f"({format_amount(info['total'])}).\n\nYour current data ({cur['customers']:,} "
                 f"customers, {cur['sales']:,} entries) will be replaced.",
                 confirm_text="Restore Backup", danger=True,
-                detail="A safety copy of the current data will be saved automatically before restoring.")
+                detail="A safety copy of the current data will be saved automatically before restoring.\n"
+                       "Sync the phone first: entries on the phone that have not synced yet will be cleared.")
         if not confirmed:
             return None
         try:
@@ -307,3 +382,36 @@ class ExportBackupView(ctk.CTkFrame):
                      detail=f"Safety copy of the previous data:\n{result['safety_copy']}")
         self.on_show()
         return result
+
+
+class TypeToConfirm(Modal):
+    """Asks the user to type DELETE before everything is removed."""
+
+    def __init__(self, parent, stats):
+        super().__init__(parent, "Delete all data", width=480)
+        body = ctk.CTkFrame(self, fg_color=C["card"], corner_radius=0)
+        body.pack(fill="both", expand=True)
+        ctk.CTkLabel(body, text="Delete ALL data?", font=font(18, "bold"),
+                     text_color=C["danger"]).pack(anchor="w", padx=24, pady=(20, 6))
+        ctk.CTkLabel(body, text=f"This removes {stats['bills']:,} bills, {stats['sales']:,} items and all "
+                                f"buyers, payments, challan files and the Recycle Bin.\n\nA backup is saved "
+                                f"first, so you can undo it with Restore Backup.",
+                     font=font(13), text_color=C["text_muted"], justify="left", anchor="w",
+                     wraplength=420).pack(anchor="w", padx=24)
+        self.f = Field(body, "Type DELETE to confirm", "DELETE", width=300)
+        self.f.pack(fill="x", padx=24, pady=(14, 18))
+        bar = footer_bar(self)
+        bar.pack(fill="x", side="bottom")
+        inner = ctk.CTkFrame(bar, fg_color="transparent")
+        inner.pack(side="right", padx=20, pady=14)
+        secondary_button(inner, "Cancel", command=self.close, width=100, height=38).pack(side="left")
+        danger_button(inner, "Delete All Data", command=self._ok, icon_name="trash", width=170,
+                      height=38).pack(side="left", padx=(10, 0))
+        self.bind("<Return>", lambda e: self._ok())
+        self.after(150, lambda: self.f.focus())
+
+    def _ok(self):
+        if self.f.get().strip().upper() != "DELETE":
+            self.f.error("Type the word DELETE (in capitals) to confirm.")
+            return
+        self.close("DELETE")

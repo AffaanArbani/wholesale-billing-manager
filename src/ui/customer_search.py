@@ -95,6 +95,9 @@ class CustomerSearchView(ctk.CTkFrame):
         self.kind_pill.pack(side="left", padx=(10, 0))
         self.rename_btn = link_button(name_row, "Edit details", self.rename_customer, "edit", width=110)
         self.rename_btn.pack(side="left", padx=(6, 0))
+        # only for buyers with no bills (e.g. after their bills were deleted)
+        self.delete_btn = link_button(name_row, "Delete buyer", self.delete_buyer, "trash", width=120,
+                                      color=C["danger"], hover=C["danger_soft"])
         self.lbl_phone = ctk.CTkLabel(self.info, text="", font=font(13), text_color=C["text_muted"],
                                       anchor="w", justify="left")
         self.lbl_phone.grid(row=1, column=1, sticky="nw", pady=(0, 18))
@@ -294,6 +297,10 @@ class CustomerSearchView(ctk.CTkFrame):
         self.avatar_frame.configure(fg_color=C["navy"] if cur["kind"] == "buyer" else C["warning"])
         self.lbl_name.configure(text=name)
         self.lbl_phone.configure(text=sub)
+        if cur["kind"] == "buyer" and not t["bills"]:
+            self.delete_btn.pack(side="left", padx=(2, 0))
+        else:
+            self.delete_btn.pack_forget()
         self.st_bills.value.configure(text=f"{t['bills']:,} / {t['entries']:,}")
         self.st_total.value.configure(text=format_amount(t["total"]))
         self.st_paid.value.configure(text=format_amount(t["paid"]))
@@ -402,6 +409,33 @@ class CustomerSearchView(ctk.CTkFrame):
                      + (f" \u2022 {upd['phone_number']}" if upd["phone_number"] else "") + ".",
                      detail="All history is kept.")
         return upd
+
+    def delete_buyer(self, confirmed=None):
+        """Remove a buyer who has no bills left (their name will no longer be suggested)."""
+        if not self.current or self.current["kind"] != "buyer":
+            return False
+        cust = self.app.db.get_customer(self.current["key"])
+        if not cust:
+            return False
+        if confirmed is None:
+            confirmed = ask_confirm(
+                self, "Delete this buyer?",
+                f"{cust['customer_name']}" + (f" • {cust['phone_number']}" if cust["phone_number"] else "")
+                + "\n\nThis buyer has no bills. Their name and phone will be removed and no longer suggested.",
+                confirm_text="Delete buyer", danger=True)
+        if not confirmed:
+            return False
+        try:
+            self.app.db.delete_customer(cust["customer_id"])
+        except (ValidationError, sqlite3.Error) as exc:
+            show_error(self, "Could not delete", str(exc))
+            return False
+        self.matches = [m for m in self.matches
+                        if not (m["kind"] == "buyer" and m["key"] == cust["customer_id"])]
+        BA.notify_changed(self.app)
+        self.clear()
+        show_success(self, "Buyer deleted", f"“{cust['customer_name']}” was removed.")
+        return True
 
     def clear(self):
         self.f_phone.clear()

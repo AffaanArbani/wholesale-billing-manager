@@ -53,6 +53,8 @@ var A = window.A || (window.A = {});
     file: fid => tx("files", "readonly", s => req(s.get(fid))),
     putFile: f => tx("files", "readwrite", s => { s.put(f); }),
     delFile: fid => tx("files", "readwrite", s => { s.delete(fid); }),
+    fileKeys: () => tx("files", "readonly", s => req(s.getAllKeys())),
+    clear: store => tx(store, "readwrite", s => { s.clear(); }),
     issues: () => tx("issues", "readonly", s => req(s.getAll())),
     addIssue: i => tx("issues", "readwrite", s => { s.add(i); }),
     delIssue: id => tx("issues", "readwrite", s => { s.delete(id); }),
@@ -178,7 +180,7 @@ var A = window.A || (window.A = {});
         notes: d.notes || "", local: true, op_seq: op.seq, created: op.created,
         items: d.items.map(i => ({ id: null, product: i[0], qty: i[1], rate: i[2], amount: A.lineTotal(i[1], i[2]) })),
         payments: d.paid > 0 ? [{ id: null, amount: d.paid, date: d.date, note: "Received at billing", pending: true, op_seq: op.seq }] : [],
-        files: [] };
+        files: [], docs: [] };
       m.bills.push(b);
     } else if (op.kind === "update_bill") {
       const b = findBill(m, d.bill); if (!b) return;
@@ -209,6 +211,13 @@ var A = window.A || (window.A = {});
       b.files.push({ id: null, name: d.name, size: d.size || 0, fid: d.fid, pending: true, op_seq: op.seq });
     } else if (op.kind === "delete_attachment") {
       m.bills.forEach(b => { b.files = b.files.filter(f => f.id !== d.attachment_id); });
+    } else if (op.kind === "add_bill_doc") {
+      const b = findBill(m, d.bill); if (!b) return;
+      b.docs = b.docs || [];
+      b.docs.push({ id: null, name: d.name, fid: d.fid, total: d.total, paid: d.paid, balance: d.balance,
+        created: op.created, pending: true, op_seq: op.seq });
+    } else if (op.kind === "delete_bill_doc") {
+      m.bills.forEach(b => { b.docs = (b.docs || []).filter(x => x.id !== d.doc_id); });
     }
   }
 
@@ -217,7 +226,7 @@ var A = window.A || (window.A = {});
     m.customers.forEach(c => { byId[c.id] = c; });
     m.bills.forEach(b => {
       const c = byId[b.customer_id] || { name: "?", phone: "" };
-      b.buyer = c.name; b.phone = c.phone;
+      b.buyer = c.name; b.phone = c.phone; b.docs = b.docs || [];
       b.total = A.round2(b.items.reduce((s, i) => s + i.amount, 0));
       b.paid = A.round2(b.payments.reduce((s, p) => s + p.amount, 0));
       b.pending = Math.max(0, A.round2(b.total - b.paid));
@@ -225,7 +234,7 @@ var A = window.A || (window.A = {});
       b.days = b.pending > 0 ? A.daysSince(b.date) : null;
       b.key = bkey(b);
       b.itemsText = b.items.map(i => i.product).join(", ");
-      b.unsynced = !!(b.local || b.edited || b.payments.some(p => p.pending) || b.files.some(f => f.pending));
+      b.unsynced = !!(b.local || b.edited || b.payments.some(p => p.pending) || b.files.some(f => f.pending) || b.docs.some(x => x.pending));
     });
     m.bills.sort((a, b) => (b.date + (b.no ? String(b.no).padStart(8, "0") : "z" + (b.created || ""))).localeCompare(
       a.date + (a.no ? String(a.no).padStart(8, "0") : "z" + (a.created || ""))));
@@ -264,7 +273,7 @@ var A = window.A || (window.A = {});
   };
   A.cancelOp = async function (seq) {
     const op = A.state.outbox.find(o => o.seq === seq);
-    if (op && op.kind === "add_attachment" && op.data.fid) await A.db.delFile(op.data.fid);
+    if (op && (op.kind === "add_attachment" || op.kind === "add_bill_doc") && op.data.fid) await A.db.delFile(op.data.fid);
     await A.db.delOp(seq);
     A.state.outbox = await A.db.outbox(); A.rebuild();
   };
@@ -273,7 +282,7 @@ var A = window.A || (window.A = {});
     for (const op of A.state.outbox.slice()) {
       const d = op.data || {};
       if ((op.kind === "create_bill" && d.client_id === clientId) || (d.bill && d.bill.client === clientId)) {
-        if (op.kind === "add_attachment" && d.fid) await A.db.delFile(d.fid);
+        if ((op.kind === "add_attachment" || op.kind === "add_bill_doc") && d.fid) await A.db.delFile(d.fid);
         await A.db.delOp(op.seq);
       }
     }

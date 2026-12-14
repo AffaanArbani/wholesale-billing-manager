@@ -342,22 +342,22 @@ class Runner:
                    and any(d["kind"] == "payment" for d in db.list_deleted()))
 
         # --- PDFs ---
-        rough = win.rough_pdf()
-        final = win.final_pdf()
         ok_pdf = lambda p: p and Path(p).is_file() and Path(p).read_bytes()[:5] == b"%PDF-" \
             and Path(p).stat().st_size > 2000  # noqa: E731
-        self.check(17, "Rough Estimate PDF created and opened", ok_pdf(rough) and Path(rough) in self.opened,
-                   str(rough))
-        self.check(17, "Final Bill PDF created and opened", ok_pdf(final) and Path(final) in self.opened,
-                   str(final))
+        n_open = len(self.opened)
+        none = win.final_pdf(approve=False)
+        self.check(17, "Generate Bill opens a preview; Discard saves nothing",
+                   none is None and len(self.opened) == n_open + 1 and not db.list_bill_docs(r2["bill_id"]))
+        doc1 = win.final_pdf(approve=True)
+        docs = db.list_bill_docs(r2["bill_id"])
+        self.check(17, "Approve & Save keeps the bill with the bill (Saved Bills)",
+                   doc1 and len(docs) == 1 and len(win.docs_panel.docs) == 1)
+        viewed = win.docs_panel.view_selected()
+        self.check(17, "Saved bill opens (View / Print)", ok_pdf(viewed) and Path(viewed) in self.opened,
+                   str(viewed))
+        self.check(17, "Saved bill does not count as a challan file",
+                   db.get_bill(r2["bill_id"])["attach_count"] == len(db.list_attachments(r2["bill_id"])))
         app.show("sales")
-        sv.f_phone.set("9876543210")
-        sv.f_name.set("Sarah Traders")
-        sv.add_item("Jaggery 10kg", 4, 520)
-        est = sv.rough_estimate()
-        self.check(17, "Rough estimate from the unsaved New Bill form (nothing saved)",
-                   ok_pdf(est) and db.stats()["bills"] == 6)
-        sv.clear_all()
 
         # --- attachments ---
         ap = win.att_panel
@@ -503,8 +503,8 @@ class Runner:
                                "shop_phone": "98200 00000", "shop_gstin": "", "bill_footer": "Thank you!",
                                "bill_paper": "A5"})
         self.check(28, "Shop details saved", ok and db.get_settings()["bill_paper"] == "A5")
-        final2 = importlib.import_module("ui.bill_actions").make_final_pdf(app, app, r1["bill_id"], open_file=False)
-        self.check(28, "Final Bill on A5 paper", ok_pdf(final2))
+        final2 = importlib.import_module("ui.bill_actions").make_bill_pdf(app, r1["bill_id"])
+        self.check(28, "Bill on A5 paper", ok_pdf(final2))
         ev.save_settings({"bill_paper": "A4", "shop_name": "Aamena Exim"})
 
         # --- backup / restore ---

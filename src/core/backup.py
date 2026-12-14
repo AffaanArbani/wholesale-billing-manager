@@ -44,6 +44,7 @@ def restore_backup(db, source) -> dict:
         raise ValidationError("This is the live database itself. Choose a backup file instead.")
     safety = safety_backup(db, "PreRestore")      # 2. protect current data
     info = db.restore_from(source)                # 3. restore via backup API
+    db.new_data_epoch()                           # 4. the phone refreshes its copy at the next sync
     info["safety_copy"] = str(safety)
     return info
 

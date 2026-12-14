@@ -170,7 +170,7 @@ input[type=date].in { padding-right: 8px; }
 .kv:last-child { border-bottom: 0; } .kv span:first-child { color: var(--muted); } .kv span:last-child { font-weight: 600; text-align: right; }
 
 /* sheets / dialogs */
-#sheetwrap { position: fixed; inset: 0; z-index: 50; background: rgba(15,23,42,.45); display: flex;
+#sheetwrap { position: fixed; inset: 0; z-index: 80; background: rgba(15,23,42,.45); display: flex;
   align-items: flex-end; justify-content: center; }
 #sheet { background: var(--bg); width: 100%; max-width: 720px; border-radius: 18px 18px 0 0;
   padding: 8px 16px calc(16px + var(--safe-b)); max-height: 92vh; overflow-y: auto; animation: up .18s ease-out; }
@@ -180,7 +180,7 @@ input[type=date].in { padding-right: 8px; }
 .dlg { text-align: center; } .dlg p { color: var(--muted); font-size: 15px; line-height: 1.45; white-space: pre-line; }
 
 #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--tab-h) + var(--safe-b) + 84px);
-  background: #1B2430; color: #fff; padding: 11px 16px; border-radius: 12px; font-size: 14.5px; z-index: 60;
+  background: #1B2430; color: #fff; padding: 11px 16px; border-radius: 12px; font-size: 14.5px; z-index: 90;
   max-width: 90vw; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
 #toast.ok { background: var(--success); } #toast.bad { background: var(--danger); }
 
@@ -212,3 +212,12 @@ table.t td { text-align: right; padding: 7px 4px; border-bottom: 1px solid var(-
 .viewer .vbar { display: flex; justify-content: space-between; padding: calc(var(--safe-t) + 10px) 14px 10px; color: #fff; }
 .viewer .vbar button { background: rgba(255,255,255,.15); color: #fff; border: 0; border-radius: 10px; padding: 8px 14px; font-weight: 700; }
 .li .t1 svg, .card h2 svg, .banner svg { width: 18px; height: 18px; vertical-align: -3px; flex: none; }
+
+/* bill preview before approving */
+.viewer.preview { background: #E9ECF2; }
+.viewer.preview .vbar { color: var(--text); background: #fff; }
+.viewer.preview .vbar button { background: var(--bg, #F5F7FB); color: var(--text); }
+.viewer.preview .pages { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+.viewer.preview canvas.billpage { width: 100%; max-width: 560px; height: auto; background: #fff; box-shadow: 0 2px 12px rgba(0,0,0,.15); border-radius: 4px; }
+.viewer.preview .pvbar { display: flex; gap: 10px; padding: 12px 14px calc(var(--safe-b) + 12px); background: #fff; }
+.viewer.preview .pvbar .btn { flex: 1; white-space: nowrap; font-size: 15px; padding: 0 10px; }

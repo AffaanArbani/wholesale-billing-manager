@@ -8,7 +8,8 @@ amenaExim - everything you can do with one saved bill:
 """
 import logging
 import sqlite3
-from datetime import date
+from datetime import date, datetime
+from pathlib import Path
 from decimal import Decimal
 from tkinter import filedialog
 
@@ -59,43 +60,70 @@ def notify_changed(app):
 # ---------------------------------------------------------------------------
 # Quick actions (used by several screens)
 # ---------------------------------------------------------------------------
-def make_rough_pdf(parent, app, bill_id, open_file=True):
+def make_bill_pdf(app, bill_id):
+    """Build the bill PDF (items, payments / installments, balance, older dues). Returns its path."""
     db = app.db
     b = db.get_bill(bill_id)
     if not b:
-        show_error(parent, "Bill not found", "This bill no longer exists.")
-        return None
+        raise ValidationError("This bill no longer exists.")
+    from core.pdf_bills import final_bill_pdf
+    return final_bill_pdf(b, db.get_bill_items(bill_id), db.get_settings(),
+                          payments=db.get_payments(bill_id),
+                          previous_balance=db.previous_balance(b["customer_id"], bill_id))
+
+
+def generate_bill(parent, app, bill_id, approve=None, open_file=True):
+    """Generate -> preview (opens in the PDF viewer) -> Approve & Save (kept with the bill).
+
+    Returns the new saved-bill id, or None if cancelled / failed.
+    """
     try:
-        from core.pdf_bills import rough_estimate_pdf
-        path = rough_estimate_pdf(b, db.get_bill_items(bill_id),
-                                  db.previous_balance(b["customer_id"], bill_id), db.get_settings())
+        path = make_bill_pdf(app, bill_id)
+    except ValidationError as exc:
+        show_error(parent, "Could not create the bill", str(exc))
+        return None
     except (OSError, RuntimeError, ValueError) as exc:
-        log.exception("rough estimate failed")
-        show_error(parent, "Could not create PDF", "The rough estimate could not be created.",
-                   detail=str(exc))
+        log.exception("bill pdf failed")
+        show_error(parent, "Could not create the bill", "The bill PDF could not be created.", detail=str(exc))
         return None
     if open_file and not open_path(path):
-        show_info(parent, "PDF created", "The PDF was saved but could not be opened.", detail=str(path))
+        show_info(parent, "Preview", "The bill was created but could not be opened.", detail=str(path))
+    if approve is None:
+        approve = ask_confirm(parent, "Save this bill?",
+                              "Check the bill that just opened.\n\nApprove it to save it with this bill. "
+                              "You can view and print it any time under Saved Bills.",
+                              confirm_text="Approve & Save", cancel_text="Discard")
+    if not approve:
+        return None
+    try:
+        doc_id = app.db.add_bill_doc(bill_id, Path(path).read_bytes(), Path(path).name)
+    except (ValidationError, sqlite3.Error, OSError) as exc:
+        show_error(parent, "Could not save the bill", str(exc))
+        return None
+    notify_changed(app)
+    return doc_id
+
+
+def view_bill_doc(parent, app, doc_id, open_file=True):
+    try:
+        path = app.db.export_bill_doc(doc_id)
+    except (ValidationError, OSError) as exc:
+        show_error(parent, "Could not open", str(exc))
+        return None
+    if open_file and not open_path(path):
+        show_info(parent, "Saved bill", "The bill could not be opened.", detail=str(path))
     return path
 
 
+# kept for older callers
 def make_final_pdf(parent, app, bill_id, open_file=True):
-    db = app.db
-    b = db.get_bill(bill_id)
-    if not b:
-        show_error(parent, "Bill not found", "This bill no longer exists.")
-        return None
     try:
-        from core.pdf_bills import final_bill_pdf
-        path = final_bill_pdf(b, db.get_bill_items(bill_id), db.get_settings(),
-                              payments=db.get_payments(bill_id))
-    except (OSError, RuntimeError, ValueError) as exc:
-        log.exception("final bill failed")
-        show_error(parent, "Could not create PDF", "The bill PDF could not be created.",
-                   detail=str(exc))
+        path = make_bill_pdf(app, bill_id)
+    except (ValidationError, OSError, RuntimeError, ValueError) as exc:
+        show_error(parent, "Could not create PDF", str(exc))
         return None
-    if open_file and not open_path(path):
-        show_info(parent, "PDF created", "The PDF was saved but could not be opened.", detail=str(path))
+    if open_file:
+        open_path(path)
     return path
 
 
@@ -237,6 +265,87 @@ class PaymentDialog(Modal):
 # ---------------------------------------------------------------------------
 # Attachments
 # ---------------------------------------------------------------------------
+class SavedBillsPanel(ctk.CTkFrame):
+    """Bills generated and approved for this bill (one more after each payment, if wanted)."""
+
+    def __init__(self, parent, app, bill_id, height=2, before_generate=None):
+        super().__init__(parent, fg_color="transparent")
+        self.app, self.bill_id, self.before_generate = app, bill_id, before_generate
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=1)
+        head = ctk.CTkFrame(self, fg_color="transparent")
+        head.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        ctk.CTkLabel(head, text="", image=icon("printer", C["primary"], 17)).pack(side="left")
+        ctk.CTkLabel(head, text="Saved Bills", font=font(14, "bold"),
+                     text_color=C["text"]).pack(side="left", padx=(6, 0))
+        self.count_lbl = ctk.CTkLabel(head, text="", font=font(12), text_color=C["text_muted"])
+        self.count_lbl.pack(side="left", padx=(8, 0))
+        link_button(head, "Generate Bill", self.generate, "plus", width=130).pack(side="right")
+        self.table = DataTable(self, [
+            ("when", "Saved On", 130, "w", True),
+            ("paid", "Paid", 90, "e", False),
+            ("bal", "Balance", 90, "e", False),
+        ], height=height, empty_text="No bill saved yet – click Generate Bill")
+        self.table.grid(row=1, column=0, sticky="nsew")
+        self.table.on_double(self.view_selected)
+        foot = ctk.CTkFrame(self, fg_color="transparent")
+        foot.grid(row=2, column=0, sticky="ew", pady=(4, 0))
+        link_button(foot, "View / Print", self.view_selected, "eye", width=110).pack(side="left")
+        link_button(foot, "Delete", self.delete_selected, "trash", color=C["danger"],
+                    hover=C["danger_soft"], width=90).pack(side="left", padx=(4, 0))
+        self.refresh()
+
+    def refresh(self):
+        docs = self.app.db.list_bill_docs(self.bill_id)
+        self.docs = docs
+
+        def when(t):
+            try:
+                return datetime.strptime(t, "%Y-%m-%d %H:%M:%S").strftime("%d-%m-%Y %H:%M")
+            except (TypeError, ValueError):
+                return t or ""
+        rows = [(when(d["created_at"]) + ("  (phone)" if d["made_on"] == "phone" else ""),
+                 format_amount(d["paid"] or 0), format_amount(d["balance"] or 0)) for d in reversed(docs)]
+        self.table.set_rows(rows, ids=[d["doc_id"] for d in reversed(docs)])
+        self.count_lbl.configure(text=str(len(docs)) if docs else "")
+        kids = self.table.tree.get_children()
+        if kids:
+            self.table.tree.selection_set(kids[0])
+
+    def generate(self, approve=None, open_file=True):
+        if self.before_generate and not self.before_generate():
+            return None
+        doc_id = generate_bill(self, self.app, self.bill_id, approve=approve, open_file=open_file)
+        self.refresh()
+        return doc_id
+
+    def view_selected(self, doc_id=None, open_file=True):
+        doc_id = doc_id or self.table.selected_id()
+        if not doc_id:
+            show_info(self, "Select a bill", "Click a saved bill first, or Generate Bill to make one.")
+            return None
+        return view_bill_doc(self, self.app, int(doc_id), open_file=open_file)
+
+    def delete_selected(self, doc_id=None, confirmed=None):
+        doc_id = doc_id or self.table.selected_id()
+        if not doc_id:
+            return False
+        if confirmed is None:
+            confirmed = ask_confirm(self, "Delete saved bill?",
+                                    "It can be restored from Export / Backup › Recycle Bin.",
+                                    confirm_text="Delete", danger=True)
+        if not confirmed:
+            return False
+        try:
+            self.app.db.delete_bill_doc(int(doc_id))
+        except ValidationError as exc:
+            show_error(self, "Could not delete", str(exc))
+            return False
+        self.refresh()
+        notify_changed(self.app)
+        return True
+
+
 class AttachmentsPanel(ctk.CTkFrame):
     """List of a bill's challan files with Add / Open / Remove."""
 
@@ -395,9 +504,7 @@ class BillWindow(Modal):
         left.pack(side="left", padx=20, pady=12)
         danger_button(left, "Delete Bill", command=self.delete, icon_name="trash", width=136,
                       height=38).pack(side="left")
-        secondary_button(left, "Rough Estimate", command=self.rough_pdf, icon_name="file", width=160,
-                         height=38).pack(side="left", padx=(10, 0))
-        secondary_button(left, "Final Bill PDF", command=self.final_pdf, icon_name="printer",
+        secondary_button(left, "Generate Bill", command=self.final_pdf, icon_name="printer",
                          width=160, height=38).pack(side="left", padx=(10, 0))
         right = ctk.CTkFrame(bar, fg_color="transparent")
         right.pack(side="right", padx=20, pady=12)
@@ -531,13 +638,21 @@ class BillWindow(Modal):
         link_button(pf, "Delete payment", self.delete_payment, "trash", color=C["danger"],
                     hover=C["danger_soft"], width=140).pack(side="left")
 
+        # challan files and saved bills share one box (two tabs)
         att = Card(col)
         att.grid(row=2, column=0, sticky="nsew", pady=(12, 0))
         att.grid_columnconfigure(0, weight=1)
-        att.grid_rowconfigure(0, weight=1)
+        att.grid_rowconfigure(1, weight=1)
+        self.tabs = segmented(att, ["Challan Files", "Saved Bills"], height=32,
+                              command=lambda: self._show_tab(self.tabs.get()))
+        self.tabs.grid(row=0, column=0, sticky="w", padx=16, pady=(12, 0))
         self.att_panel = AttachmentsPanel(att, self.app, self.bill_id,
                                           on_change=self._attachments_changed, height=3)
-        self.att_panel.grid(row=0, column=0, sticky="nsew", padx=16, pady=12)
+        self.att_panel.grid(row=1, column=0, sticky="nsew", padx=16, pady=(8, 12))
+        self.docs_panel = SavedBillsPanel(att, self.app, self.bill_id, height=3,
+                                          before_generate=lambda: self._unsaved_guard("creating the bill"))
+        self.docs_panel.grid(row=1, column=0, sticky="nsew", padx=16, pady=(8, 12))
+        self._show_tab("Challan Files")
 
     def _sum_cell(self, parent, label, r, c, big=False):
         f = ctk.CTkFrame(parent, fg_color="transparent")
@@ -828,15 +943,21 @@ class BillWindow(Modal):
         self.load()
         return True
 
-    def rough_pdf(self):
-        if self._unsaved_guard("creating the estimate"):
-            return make_rough_pdf(self, self.app, self.bill_id)
-        return None
+    def _show_tab(self, name):
+        if self.tabs.get() != name:
+            self.tabs.set(name)
+            self.tabs.restyle()
+        if name == "Saved Bills":
+            self.att_panel.grid_remove()
+            self.docs_panel.grid()
+        else:
+            self.docs_panel.grid_remove()
+            self.att_panel.grid()
 
-    def final_pdf(self):
-        if self._unsaved_guard("creating the bill"):
-            return make_final_pdf(self, self.app, self.bill_id)
-        return None
+    def final_pdf(self, approve=None, open_file=True):
+        """Generate Bill: preview, then Approve & Save."""
+        self._show_tab("Saved Bills")
+        return self.docs_panel.generate(approve=approve, open_file=open_file)
 
     def delete(self, confirmed=None):
         if delete_bill(self, self.app, self.bill_id, confirmed=confirmed):

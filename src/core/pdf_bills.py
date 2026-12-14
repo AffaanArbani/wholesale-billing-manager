@@ -38,7 +38,7 @@ class _PDF(FPDF):
         self.k_ = 0.80 if self.small else 1.0            # scale for fonts / heights
         m = 8 if self.small else 12
         self.set_margins(m, m, m)
-        self.set_auto_page_break(False)
+        self.set_auto_page_break(False, margin=m)     # keeps the "Printed ..." line on the page
         for style, f in (("", "DejaVuSans.ttf"), ("B", "DejaVuSans-Bold.ttf")):
             self.add_font("Body", style, str(config.resource_path("assets/fonts/" + f)))
         self.add_font("Cond", "B", str(config.resource_path("assets/fonts/DejaVuSansCondensed-Bold.ttf")))
@@ -58,6 +58,12 @@ def _rs_p(value):
     rs, p = f"{abs(d):.2f}".split(".")
     rs = _group_indian(rs) if config.INDIAN_DIGIT_GROUPING else f"{int(rs):,}"
     return ("-" if d < 0 else "") + rs, p
+
+
+def _amount(value):
+    """1234.5 -> '1,234.50' (Indian grouping)."""
+    rs, p = _rs_p(value)
+    return f"{rs}.{p}"
 
 
 def _safe_name(text):
@@ -87,13 +93,15 @@ def _short_date(db_date):
 class _Memo:
     """Draws one memo-style document."""
 
-    def __init__(self, pdf, title, settings, bill, items, summary_rows, extra_lines=(), signature=False):
+    def __init__(self, pdf, title, settings, bill, items, summary_rows, extra_lines=(), signature=False,
+                 payments=()):
         self.pdf, self.title, self.st, self.bill = pdf, title, settings, bill
         self.items, self.summary, self.extra = items, summary_rows, list(extra_lines)
+        self.payments = list(payments or [])
         self.signature = signature
         w = pdf.epw
-        # Quantity | Particulars | Rate | Rs. | P.
-        self.cols = [w * 0.15, w * 0.47, w * 0.14, w * 0.165, w * 0.075]
+        # No. | Particulars | Qty | Rate | Amount
+        self.cols = [w * 0.08, w * 0.41, w * 0.13, w * 0.155, w * 0.225]
         self.row_h = pdf.h_(8.2)
 
     # -- pieces ---------------------------------------------------------------
@@ -145,7 +153,7 @@ class _Memo:
             pdf.set_font("Body", "B", pdf.fs(11.5))
             pdf.set_text_color(*HAND)
             pdf.cell(rw - pdf.h_(16), bh / 2 - pdf.h_(3), val)
-        # M/s. box
+        # Bill To box
         my = y0 + top_h + pdf.h_(2.5)
         mh = pdf.h_(19)
         pdf.set_draw_color(*LINE)
@@ -153,19 +161,19 @@ class _Memo:
         pdf.set_xy(x0 + 2, my + pdf.h_(3))
         pdf.set_text_color(*INK)
         pdf.set_font("Body", "B", pdf.fs(10.5))
-        pdf.cell(pdf.h_(12), pdf.h_(6), "M/s.")
+        pdf.cell(pdf.h_(20), pdf.h_(6), "Bill To:")
         pdf.set_text_color(*HAND)
         pdf.set_font("Body", "B", pdf.fs(12.5))
-        pdf.cell(w - pdf.h_(16), pdf.h_(6), self.bill["customer_name"])
+        pdf.cell(w - pdf.h_(24), pdf.h_(6), self.bill["customer_name"])
         pdf.set_draw_color(*LINE)
-        pdf.line(x0 + pdf.h_(14), my + pdf.h_(9.2), x0 + w - 3, my + pdf.h_(9.2))
+        pdf.line(x0 + pdf.h_(22), my + pdf.h_(9.2), x0 + w - 3, my + pdf.h_(9.2))
         second = []
         if self.bill.get("phone_number"):
             second.append("Ph: " + self.bill["phone_number"])
         second += self.extra
-        pdf.set_xy(x0 + pdf.h_(14), my + pdf.h_(10.5))
+        pdf.set_xy(x0 + pdf.h_(22), my + pdf.h_(10.5))
         pdf.set_font("Body", "", pdf.fs(9))
-        pdf.cell(w - pdf.h_(18), pdf.h_(6), "     ".join(second))
+        pdf.cell(w - pdf.h_(26), pdf.h_(6), "     ".join(second))
         pdf.line(x0 + 3, my + pdf.h_(16.5), x0 + w - 3, my + pdf.h_(16.5))
         if not first:
             pdf.set_font("Body", "", pdf.fs(8))
@@ -177,37 +185,26 @@ class _Memo:
     def table_head(self, y):
         pdf = self.pdf
         x = pdf.l_margin
-        h = pdf.h_(11)
-        c = self.cols
+        h = pdf.h_(10)
         pdf.set_draw_color(*LINE)
         pdf.set_fill_color(*PINK)
         pdf.set_text_color(*INK)
-        heads = [("Quantity", c[0]), ("PARTICULARS", c[1]), ("Rate", c[2])]
         xx = x
-        for text, wd in heads:
+        for text, wd in zip(("No.", "PARTICULARS", "Qty", "Rate", "Amount"), self.cols):
             pdf.rect(xx, y, wd, h, "DF")
-            pdf.set_font("Body", "B", pdf.fs(9.5 if text != "PARTICULARS" else 10.5))
+            pdf.set_font("Body", "B", pdf.fs(10.5 if text == "PARTICULARS" else 9.5))
             pdf.set_xy(xx, y)
             pdf.cell(wd, h, text, align="C")
             xx += wd
-        aw = c[3] + c[4]
-        pdf.rect(xx, y, aw, h, "DF")
-        pdf.set_font("Body", "B", pdf.fs(9.5))
-        pdf.set_xy(xx, y + 0.4)
-        pdf.cell(aw, h / 2, "Amount", align="C")
-        pdf.set_xy(xx, y + h / 2 - 0.4)
-        pdf.cell(c[3], h / 2, "Rs.", align="C")
-        pdf.cell(c[4], h / 2, "P.", align="C")
         return y + h
 
-    def row(self, y, qty="", text="", rate="", amount=None, h=None):
+    def row(self, y, qty="", text="", rate="", amount=None, h=None, no=""):
         pdf = self.pdf
         h = h or self.row_h
         c = self.cols
         x = pdf.l_margin
-        fills = [LAV_DARK, None, LAV_DARK, None, None]
         xx = x
-        for wd, fill in zip(c, fills):
+        for wd, fill in zip(c, (LAV_DARK, None, LAV_DARK, LAV_DARK, None)):
             if fill:
                 pdf.set_fill_color(*fill)
                 pdf.rect(xx, y, wd, h, "DF")
@@ -217,7 +214,7 @@ class _Memo:
         pdf.set_text_color(*HAND)
         pdf.set_font("Body", "B", pdf.fs(9.5))
         pdf.set_xy(x, y)
-        pdf.cell(c[0], h, qty, align="C")
+        pdf.cell(c[0], h, str(no), align="C")
         # particulars: shrink font for long names
         size = 9.5
         while size > 6.5 and pdf.get_string_width(text) > c[1] - 3:
@@ -227,40 +224,42 @@ class _Memo:
         pdf.cell(c[1] - 3, h, text if pdf.get_string_width(text) <= c[1] - 3 else text[:60] + "…")
         pdf.set_font("Body", "B", pdf.fs(9.5))
         pdf.set_xy(x + c[0] + c[1], y)
-        pdf.cell(c[2] - 1.5, h, rate, align="R")
+        pdf.cell(c[2] - 1.5, h, qty, align="R")
+        pdf.cell(c[3] - 1.5, h, rate, align="R")
         if amount is not None:
-            rs, p = _rs_p(amount)
-            pdf.cell(c[3] - 1.5, h, rs, align="R")
-            pdf.set_x(x + c[0] + c[1] + c[2] + c[3])
-            pdf.cell(c[4], h, p, align="C")
+            pdf.set_xy(x + c[0] + c[1] + c[2] + c[3], y)
+            pdf.cell(c[4] - 1.5, h, _amount(amount), align="R")
 
     def summary_row(self, y, label, value, strong=False, left_text=""):
         pdf = self.pdf
         c = self.cols
         x = pdf.l_margin
         h = pdf.h_(8.6)
+        lw = c[0] + c[1] + c[2]
+        lab_w, val_w = c[3], c[4]
         pdf.set_draw_color(*LINE)
-        pdf.rect(x, y, c[0] + c[1], h, "D")
+        pdf.rect(x, y, lw, h, "D")
         pdf.set_fill_color(*PINK)
-        pdf.rect(x + c[0] + c[1], y, c[2], h, "DF")
+        pdf.rect(x + lw, y, lab_w, h, "DF")
         pdf.set_fill_color(*(PINK if strong else (255, 255, 255)))
-        pdf.rect(x + c[0] + c[1] + c[2], y, c[3], h, "DF" if strong else "D")
-        pdf.rect(x + c[0] + c[1] + c[2] + c[3], y, c[4], h, "DF" if strong else "D")
-        if left_text:
+        pdf.rect(x + lw + lab_w, y, val_w, h, "DF" if strong else "D")
+        if left_text == "Thank you":
             pdf.set_text_color(*INK)
             pdf.set_font("Script", "BI", pdf.fs(12))
-            pdf.set_xy(x + c[0] * 0.25, y)
-            pdf.cell(c[0] + c[1], h, left_text)
+            pdf.set_xy(x + 4, y)
+            pdf.cell(lw, h, left_text)
+        elif left_text:                       # installments received
+            pdf.set_text_color(*HAND)
+            pdf.set_font("Body", "", pdf.fs(7.5))
+            pdf.set_xy(x + 1.5, y)
+            pdf.cell(lw - 3, h, left_text)
         pdf.set_text_color(*INK)
         pdf.set_font("Cond", "B", pdf.fs(8.5 if len(label) > 6 else 10))
-        pdf.set_xy(x + c[0] + c[1], y)
-        pdf.cell(c[2], h, label, align="C")
-        rs, p = _rs_p(value)
+        pdf.set_xy(x + lw, y)
+        pdf.cell(lab_w, h, label, align="C")
         pdf.set_text_color(*HAND)
         pdf.set_font("Body", "B", pdf.fs(11 if strong else 10))
-        pdf.cell(c[3] - 1.5, h, rs, align="R")
-        pdf.set_x(x + c[0] + c[1] + c[2] + c[3])
-        pdf.cell(c[4], h, p, align="C")
+        pdf.cell(val_w - 1.5, h, _amount(value), align="R")
         return y + h
 
     def footer_strip(self):
@@ -284,6 +283,50 @@ class _Memo:
                                         f"{pdf.page_no()}", align="R")
         return y
 
+    def _status_stamp(self, y):
+        """PAID / PARTLY PAID / PENDING stamp, bottom left."""
+        pdf = self.pdf
+        total, paid = money(self.bill.get("total") or 0), money(self.bill.get("paid") or 0)
+        if total > 0 and paid >= total:
+            text, col = "PAID", (22, 128, 61)
+        elif paid > 0:
+            text, col = "PARTLY PAID", (194, 110, 0)
+        else:
+            text, col = "PENDING", (192, 57, 43)
+        pdf.set_font("Body", "B", pdf.fs(11))
+        w = pdf.get_string_width(text) + pdf.h_(8)
+        h = pdf.h_(8.5)
+        pdf.set_draw_color(*col)
+        pdf.set_line_width(0.6)
+        pdf.rect(pdf.l_margin, y, w, h, "D", round_corners=True, corner_radius=1.5)
+        pdf.set_line_width(0.3)
+        pdf.set_text_color(*col)
+        pdf.set_xy(pdf.l_margin, y)
+        pdf.cell(w, h, text, align="C")
+        pdf.set_draw_color(*LINE)
+
+    def _payment_lines(self, max_lines):
+        """Installments received, e.g. 'Received: 05/12/26 Rs. 5,000 · 10/12/26 Rs. 2,000'."""
+        if not self.payments or max_lines <= 0:
+            return []
+        pdf, c = self.pdf, self.cols
+        width = c[0] + c[1] + c[2] - 4
+        pdf.set_font("Body", "", pdf.fs(7.5))
+        parts = [f"{_short_date(p['payment_date'])} Rs. {_rs_p(p['amount'])[0]}" for p in self.payments]
+        lines, cur = [], "Received: "
+        for i, part in enumerate(parts):
+            piece = part + (" \u00b7 " if i < len(parts) - 1 else "")
+            if pdf.get_string_width(cur + piece) > width and cur.strip() not in ("", "Received:"):
+                lines.append(cur.rstrip(" \u00b7"))
+                cur = ""
+            cur += piece
+        if cur:
+            lines.append(cur.rstrip(" \u00b7"))
+        if len(lines) > max_lines:
+            lines = lines[:max_lines]
+            lines[-1] = lines[-1][:max(0, len(lines[-1]) - 12)] + " \u2026 (more)"
+        return lines
+
     # -- whole document --------------------------------------------------------
     def draw(self):
         pdf = self.pdf
@@ -305,17 +348,17 @@ class _Memo:
                 if idx < len(items):
                     it = items[idx]
                     self.row(y, qty=format_qty(it["quantity"]), text=it["product_name"],
-                             rate=_rate(it["unit_price"]), amount=it["amount"])
+                             rate=_rate(it["unit_price"]), amount=it["amount"], no=idx + 1)
                     idx += 1
                 else:
                     self.row(y)                       # blank ruled line, like the pad
                 y += self.row_h
             if last:
-                first = True
-                for label, value, strong in self.summary:
-                    y = self.summary_row(y, label, value, strong, "Thank you" if first else "")
-                    first = False
+                lefts = ["Thank you"] + self._payment_lines(len(self.summary) - 1)
+                for n, (label, value, strong) in enumerate(self.summary):
+                    y = self.summary_row(y, label, value, strong, lefts[n] if n < len(lefts) else "")
                 if self.signature:
+                    self._status_stamp(y + pdf.h_(2.5))
                     pdf.set_text_color(*INK)
                     pdf.set_font("Body", "", pdf.fs(8.5))
                     pdf.set_xy(pdf.l_margin, y + pdf.h_(5))
@@ -355,18 +398,21 @@ def rough_estimate_pdf(bill: dict, items: list, previous_balance: float, setting
 
 
 def final_bill_pdf(bill: dict, items: list, settings: dict, payments=None, folder=None,
-                   paper=None) -> Path:
-    """BILL: memo-pad design with total, paid, balance and challan number."""
+                   paper=None, previous_balance=0) -> Path:
+    """BILL: memo-pad design with total, paid (installments listed), balance, older dues and challan no."""
     pdf = _PDF(paper or settings.get("bill_paper") or config.DEFAULT_BILL_PAPER)
     total, paid = money(bill["total"]), money(bill["paid"])
-    summary = [("TOTAL", total, True), ("PAID", paid, False),
-               ("BALANCE", max(Decimal("0"), total - paid), True)]
+    balance = max(Decimal("0"), total - paid)
+    prev = money(previous_balance or 0)
+    summary = [("TOTAL", total, True), ("PAID", paid, False), ("BALANCE", balance, True)]
+    if prev > 0:
+        summary += [("PREV. BAL.", prev, False), ("NET DUE", balance + prev, True)]
     extra = []
     if bill.get("challan_no"):
         extra.append("Challan No: " + bill["challan_no"])
     if bill.get("dispatch_date"):
         extra.append("Dispatched: " + format_date(bill["dispatch_date"]))
-    _Memo(pdf, "BILL", settings, bill, items, summary, extra, signature=True).draw()
+    _Memo(pdf, "BILL", settings, bill, items, summary, extra, signature=True, payments=payments).draw()
     folder = Path(folder) if folder else config.get_bills_dir()
     out = _unique_path(folder, f"Bill_{format_bill_no(bill['bill_no']).lstrip('#')}_"
                                f"{_safe_name(bill['customer_name'])}")

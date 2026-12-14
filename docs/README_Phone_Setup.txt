@@ -65,7 +65,8 @@ DAILY USE ON THE PHONE
   totals bar, "Oldest pending first"; yellow after 15 days, red after 30 days unpaid.
 * Tap a bill: add payment, edit, delivery / challan, challan photos, delete an item
   or the whole bill (asks first; the laptop keeps it in the Recycle Bin),
-  share on WhatsApp, Final Bill / Memo PDF (needs the Wi-Fi).
+  share on WhatsApp, "Generate Bill" (preview > Approve & Save > print / share; works
+  offline too). Saved bills and challan photos open without Wi-Fi.
 * Customers: search by name or phone; tap a buyer > Edit to change the name or
   add a phone number later.
 * More: sync status, changes waiting, refused changes (with the reason), charts,

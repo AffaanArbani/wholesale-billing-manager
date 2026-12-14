@@ -27,7 +27,7 @@ New Bill
   * Amount Received Now (blank = udhaar, "Full" = fully paid),
     Delivery Status, Challan No., Dispatch Date.
   * "Attach" up to 5 challan PDFs / photos.
-  * "Rough Estimate" prints a memo without saving. "Save Bill" or Ctrl+S.
+  * "Save Bill" or Ctrl+S.
 
 Bills & Udhaar
   * Filter by date (incl. From / To), Paid / Partial / Pending, delivery,
@@ -36,12 +36,17 @@ Bills & Udhaar
   * "Pending For" = days unpaid. Yellow after 15 days, light red after 30.
   * Sort "Oldest pending first" to see who to call.
   * Double-click a bill to edit it, add payments, open/add challan files,
-    print the Rough Estimate or Final Bill, or delete it.
+    or delete it.
+  * "Generate Bill" makes the bill and opens it as a preview. Click
+    "Approve & Save" to keep it under "Saved Bills" (View / Print any time).
+    After the buyer pays more, generate again: the new bill lists every
+    installment, and the older bills stay as history.
   * Export Excel / Export CSV exports the filtered bills.
 
 Customer History
   * Search a buyer by phone or name: every bill with total, paid, pending.
   * "Edit details" changes the name or adds a phone number later.
+  * "Delete buyer" appears for a buyer who has no bills left.
   * "Items" tab: delete a single item if an order is cancelled.
 
 Sales Charts
@@ -51,6 +56,9 @@ Export / Backup
   * Export to Excel, Create Backup, Restore Backup.
   * Shop Details: name, address, phone, GSTIN, footer, A4 / A5 paper.
   * Recycle Bin: everything you delete can be restored from here.
+    "Delete forever" removes one entry, "Empty Recycle Bin" removes all.
+  * Delete All Data (start fresh): a backup is saved first, then you type
+    DELETE to confirm. Shop details are kept. Undo it with Restore Backup.
 
 
 YOUR DATA

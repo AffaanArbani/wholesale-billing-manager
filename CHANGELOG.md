@@ -1,9 +1,15 @@
 # Changelog
 
 ## 2.2.0
-- **Phone makes Rough Estimate (MEMO) and Final Bill PDFs by itself**, offline (on mobile data or no network), in the same memo-pad design as the laptop. Share them to WhatsApp, print, or save them to the phone. This also works for bills not yet synced.
-- **Challan photos and PDFs are saved on the phone** during each sync, so they open without Wi-Fi. Before, they showed a black screen when away from the shop.
-- Shop details (address, phone, GSTIN, footer, paper size) are sent to the phone for its PDFs.
+- **One bill instead of Rough Estimate + Final Bill.** **Generate Bill** shows a preview; **Approve & Save** keeps it with the bill under **Saved Bills**, separate from the 5 challan files. Generate again after later payments: each version lists the installments received, and older versions stay as history. Works on laptop and phone, including offline, and syncs both ways.
+- New bill layout: **No. | PARTICULARS | Qty | Rate | Amount** (no separate paise column), "Bill To:", TOTAL / PAID / BALANCE plus PREV. BAL. / NET DUE when older dues exist, and a **PAID / PARTLY PAID / PENDING** stamp.
+- The phone makes bills offline and keeps challan photos and saved bills on the phone, so they open without Wi-Fi.
+- **Delete buyer** (buyers with no bills) in Customer History. The dashboard and phone Customers list count only buyers with bills.
+- **Delete All Data (start fresh)**: backup first, type DELETE to confirm. The phone clears itself at its next sync.
+- **Recycle Bin**: Delete forever, and Empty Recycle Bin.
+- After **Restore**, the phone refreshes itself so data never gets mixed up.
+- Phone App page: **Allow through Windows Firewall** button, better choice of Wi-Fi address for the QR code, and other addresses listed.
+- The "Printed on…" line on laptop PDFs is no longer cut off.
 
 ## 2.1.0
 - **Phone app sync built into the laptop app** (new *Phone App* page). The separate Sync program is no longer needed, and laptop screens refresh automatically when the phone syncs.

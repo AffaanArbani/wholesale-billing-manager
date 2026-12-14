@@ -1,8 +1,9 @@
 /* amenaExim service worker: keeps the app working without Wi-Fi.
    The app files are cached; data lives in IndexedDB; /api calls always go to the network. */
-const CACHE = "amenaexim-v2.1.0-2";
+const CACHE = "amenaexim-v2.2.0-1";
 const FILES = ["./", "index.html", "app.css", "store.js", "sync.js", "app.js", "manifest.webmanifest",
-  "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
+  "icon-192.png", "icon-512.png", "apple-touch-icon.png",
+  "pdf.js", "vendor/jspdf.umd.min.js", "fonts/DejaVuSans.ttf", "fonts/DejaVuSans-Bold.ttf"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

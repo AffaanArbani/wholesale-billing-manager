@@ -18,6 +18,7 @@ deleted_log every deleted bill / item / payment / attachment is copied here
 settings    shop details for printed bills
 """
 import json
+import uuid
 import re
 import sqlite3
 import logging
@@ -99,6 +100,20 @@ CREATE TABLE IF NOT EXISTS attachments (
     added_at       TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime'))
 );
 
+-- bills generated and approved (PDF), kept with the bill like the challan files
+CREATE TABLE IF NOT EXISTS bill_docs (
+    doc_id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    bill_id        INTEGER NOT NULL REFERENCES bills(bill_id) ON DELETE RESTRICT,
+    file_name      TEXT    NOT NULL,
+    size_bytes     INTEGER NOT NULL,
+    data           BLOB    NOT NULL,
+    total          NUMERIC,
+    paid           NUMERIC,
+    balance        NUMERIC,
+    made_on        TEXT,
+    created_at     TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS deleted_log (
     log_id         INTEGER PRIMARY KEY AUTOINCREMENT,
     group_id       INTEGER NOT NULL,
@@ -127,6 +142,7 @@ CREATE INDEX IF NOT EXISTS idx_payments_bill       ON payments(bill_id);
 CREATE INDEX IF NOT EXISTS idx_payments_date       ON payments(payment_date);
 CREATE INDEX IF NOT EXISTS idx_attachments_bill    ON attachments(bill_id);
 CREATE INDEX IF NOT EXISTS idx_deleted_group       ON deleted_log(group_id);
+CREATE INDEX IF NOT EXISTS idx_bill_docs_bill      ON bill_docs(bill_id);
 """
 
 BILL_VIEW_SQL = """
@@ -1095,6 +1111,65 @@ class Database:
                     (bill_id, fname, size, sqlite3.Binary(blob)))
         return len(blobs)
 
+    # -- saved (generated + approved) bills ----------------------------------------
+    def _insert_doc(self, bill_id, d, data):
+        return self.conn.execute(
+            "INSERT INTO bill_docs (bill_id, file_name, size_bytes, data, total, paid, balance, made_on, "
+            "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%d %H:%M:%S', 'now', "
+            "'localtime')))",
+            (bill_id, d["file_name"], len(data), sqlite3.Binary(data), d.get("total"), d.get("paid"),
+             d.get("balance"), d.get("made_on"), d.get("created_at"))).lastrowid
+
+    def add_bill_doc(self, bill_id, data: bytes, file_name=None, made_on="laptop") -> int:
+        """Keep an approved bill PDF with the bill (as many as needed, e.g. one after each payment)."""
+        b = self.get_bill(bill_id)
+        if not b:
+            raise ValidationError("This bill no longer exists.")
+        if not data or data[:4] != b"%PDF":
+            raise ValidationError("The bill PDF is damaged.")
+        if len(data) > config.MAX_ATTACHMENT_MB * 1024 * 1024:
+            raise ValidationError("The bill PDF is too large.")
+        n = self.conn.execute("SELECT COUNT(*) FROM bill_docs WHERE bill_id = ?", (bill_id,)).fetchone()[0]
+        name = re.sub(r'[\\/:*?"<>|]+', "_", file_name or "")[:100] or \
+            f"Bill_{format_bill_no(b['bill_no']).lstrip('#')}_{n + 1}.pdf"
+        total, paid = money(b["total"]), money(b["paid"])
+        with self.conn:
+            return self._insert_doc(bill_id, {"file_name": name, "total": float(total), "paid": float(paid),
+                                              "balance": float(max(Decimal("0"), total - paid)),
+                                              "made_on": made_on}, data)
+
+    def list_bill_docs(self, bill_id) -> list:
+        rows = self.conn.execute(
+            "SELECT doc_id, bill_id, file_name, size_bytes, total, paid, balance, made_on, created_at "
+            "FROM bill_docs WHERE bill_id = ? ORDER BY doc_id", (bill_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_bill_doc(self, doc_id) -> dict | None:
+        row = self.conn.execute("SELECT * FROM bill_docs WHERE doc_id = ?", (doc_id,)).fetchone()
+        return dict(row) if row else None
+
+    def delete_bill_doc(self, doc_id) -> dict:
+        row = self.conn.execute("SELECT * FROM bill_docs WHERE doc_id = ?", (doc_id,)).fetchone()
+        if not row:
+            raise ValidationError("This saved bill no longer exists.")
+        b = self.get_bill(row["bill_id"])
+        with self.conn:
+            gid = self._new_group_id()
+            self._log_deleted(gid, "bill_doc", doc_id,
+                              f"Saved bill {row['file_name']} – bill {format_bill_no(b['bill_no']) if b else '?'}",
+                              {"doc": {k: row[k] for k in row.keys() if k != "data"}}, data=row["data"])
+            self.conn.execute("DELETE FROM bill_docs WHERE doc_id = ?", (doc_id,))
+        return {"group_id": gid}
+
+    def export_bill_doc(self, doc_id, folder=None) -> Path:
+        d = self.get_bill_doc(doc_id)
+        if not d:
+            raise ValidationError("This saved bill no longer exists.")
+        folder = Path(folder) if folder else config.get_open_files_dir()
+        out = folder / f"doc{d['doc_id']}_{re.sub(r'[^A-Za-z0-9_.-]+', '_', d['file_name'])}"
+        out.write_bytes(d["data"])
+        return out
+
     def export_attachment(self, attachment_id, folder=None) -> Path:
         """Write an attachment to a file so Windows can open it."""
         a = self.get_attachment(attachment_id)
@@ -1126,6 +1201,7 @@ class Database:
         items = self.get_bill_items(bill_id)
         pays = self.get_payments(bill_id)
         atts = self.conn.execute("SELECT * FROM attachments WHERE bill_id = ?", (bill_id,)).fetchall()
+        docs = self.conn.execute("SELECT * FROM bill_docs WHERE bill_id = ?", (bill_id,)).fetchall()
         cust = self.get_customer(b["customer_id"])
         with self.conn:
             gid = self._new_group_id()
@@ -1138,6 +1214,10 @@ class Database:
                                   f"File {a['file_name']}",
                                   {"attachment": {k: a[k] for k in a.keys() if k != "data"}},
                                   data=a["data"])
+            for d in docs:
+                self._log_deleted(gid, "bill_doc", d["doc_id"], f"Saved bill {d['file_name']}",
+                                  {"doc": {k: d[k] for k in d.keys() if k != "data"}}, data=d["data"])
+            self.conn.execute("DELETE FROM bill_docs WHERE bill_id = ?", (bill_id,))
             self.conn.execute("DELETE FROM attachments WHERE bill_id = ?", (bill_id,))
             self.conn.execute("DELETE FROM payments WHERE bill_id = ?", (bill_id,))
             self.conn.execute("DELETE FROM sales WHERE bill_id = ?", (bill_id,))
@@ -1202,6 +1282,70 @@ class Database:
         return {"group_id": gid}
 
     # -- recycle bin ------------------------------------------------------------------
+    def purge_deleted(self, group_id) -> int:
+        """Delete one Recycle Bin entry for good (it can no longer be restored)."""
+        with self.conn:
+            return self.conn.execute("DELETE FROM deleted_log WHERE group_id = ?", (int(group_id),)).rowcount
+
+    def empty_recycle_bin(self) -> int:
+        """Delete every Recycle Bin entry for good. Returns the number of entries removed."""
+        n = self.conn.execute("SELECT COUNT(DISTINCT group_id) FROM deleted_log").fetchone()[0]
+        with self.conn:
+            self.conn.execute("DELETE FROM deleted_log")
+        self._compact()
+        return n
+
+    def delete_customer(self, customer_id):
+        """Remove a buyer who has no bills (only their name / phone is stored)."""
+        cust = self.get_customer(customer_id)
+        if not cust:
+            raise ValidationError("This buyer no longer exists.")
+        n = self.conn.execute("SELECT COUNT(*) FROM bills WHERE customer_id = ?", (customer_id,)).fetchone()[0]
+        if n:
+            raise ValidationError(f"{cust['customer_name']} still has {n} bill{'s' if n != 1 else ''}. "
+                                  "Delete the bills first, then the buyer.")
+        with self.conn:
+            self.conn.execute("DELETE FROM customers WHERE customer_id = ?", (customer_id,))
+        return cust
+
+    def delete_all_data(self) -> str:
+        """Start fresh: remove every bill, item, payment, file, buyer and Recycle Bin entry.
+
+        Shop details and the phone login are kept. A new data id tells the phone to clear
+        its copy (including changes it has not sent yet). Take a backup BEFORE calling this.
+        """
+        epoch = uuid.uuid4().hex[:12]
+        with self.conn:
+            for table in ("bill_docs", "attachments", "payments", "sales", "bills", "customers",
+                          "deleted_log", "sync_ops", "sync_map"):
+                if self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                                     (table,)).fetchone():
+                    self.conn.execute(f"DELETE FROM {table}")
+            self.conn.execute("DELETE FROM sqlite_sequence WHERE name IN "
+                              "('bill_docs','attachments','payments','sales','bills','customers','deleted_log')")
+            self.conn.execute("INSERT INTO settings (key, value) VALUES ('data_epoch', ?) "
+                              "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (epoch,))
+        self._compact()
+        return epoch
+
+    def new_data_epoch(self) -> str:
+        """Mark the data as replaced (restore): the phone drops its copy and unsent changes."""
+        epoch = uuid.uuid4().hex[:12]
+        with self.conn:
+            self.conn.execute("INSERT INTO settings (key, value) VALUES ('data_epoch', ?) "
+                              "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (epoch,))
+        return epoch
+
+    def data_epoch(self) -> str:
+        row = self.conn.execute("SELECT value FROM settings WHERE key = 'data_epoch'").fetchone()
+        return row[0] if row else ""
+
+    def _compact(self):
+        try:
+            self.conn.execute("VACUUM")          # give the disk space back
+        except sqlite3.Error:
+            pass
+
     def list_deleted(self, include_restored=False) -> list:
         """One row per deletion (group), newest first."""
         sql = ("SELECT group_id, MIN(log_id) AS first_log, MAX(deleted_at) AS deleted_at, "
@@ -1239,6 +1383,13 @@ class Database:
                 msg = self._restore_payment(payload["payment"])
             elif head["kind"] == "attachment":
                 msg = self._restore_attachment(payload["attachment"], head["data"])
+            elif head["kind"] == "bill_doc":
+                d = payload["doc"]
+                b = self.get_bill(d["bill_id"])
+                if not b:
+                    raise ValidationError("The bill this belonged to has been deleted. Restore that bill first.")
+                self._insert_doc(d["bill_id"], d, head["data"])
+                msg = f"Saved bill {d['file_name']} was restored."
             else:
                 raise ValidationError("Unknown deleted record.")
             self.conn.execute("UPDATE deleted_log SET restored_at = strftime('%Y-%m-%d %H:%M:%S', "
@@ -1283,6 +1434,9 @@ class Database:
                 "VALUES (?, ?, ?, ?, ?)", (new_id, p["amount"], p["payment_date"], p["note"],
                                            p["created_at"]))
         for r in att_rows:
+            if r["kind"] == "bill_doc" and r["data"] is not None:
+                self._insert_doc(new_id, json.loads(r["payload"])["doc"], r["data"])
+                continue
             if r["kind"] != "attachment" or r["data"] is None:
                 continue
             a = json.loads(r["payload"])["attachment"]
@@ -1428,7 +1582,8 @@ class Database:
 
     # -- dashboard / reports ------------------------------------------------------
     def stats(self) -> dict:
-        c = self.conn.execute("SELECT COUNT(*) FROM customers").fetchone()[0]
+        # buyers who have at least one bill (names kept only for suggestions are not counted)
+        c = self.conn.execute("SELECT COUNT(DISTINCT customer_id) FROM bills").fetchone()[0]
         row = self.conn.execute(
             "SELECT COUNT(*), COALESCE(ROUND(SUM(amount), 2), 0) FROM sales").fetchone()
         nb = self.conn.execute("SELECT COUNT(*) FROM bills").fetchone()[0]

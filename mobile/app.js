@@ -6,7 +6,7 @@ var A = window.A || (window.A = {});
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = s => A.esc(s);
-  const VERSION = "2.1.0";
+  const VERSION = "2.2.0";
 
   /* ---------------- icons ---------------- */
   const P = {
@@ -20,6 +20,7 @@ var A = window.A || (window.A = {});
     cam: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="4"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>',
     edit: '<path d="M16 3l5 5L8 21H3v-5z"/>',
+    check: '<path d="M5 12l5 5L20 7"/>',
     sync: '<path d="M20 11a8 8 0 0 0-14.5-4.5L4 8M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M4 3v5h5M20 21v-5h-5"/>',
     share: '<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 12v8h14v-8"/>',
     file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 13h6M9 17h6"/>',
@@ -598,10 +599,15 @@ var A = window.A || (window.A = {});
           <button class="x del" data-delpay="${n}">${ic("trash")}</button></div>`).join("") : '<div class="muted small">No payment received yet (udhaar).</div>'}</div>
       <div class="card"><h2>${ic("clip")} Challan files <span class="right">${b.files.length} of ${A.shop.max_files}</span></h2>
         <div class="thumbs" id="files"></div><input type="file" id="addfiles" accept="image/*,application/pdf" multiple class="hidden"></div>
-      <div class="btnrow" style="margin-bottom:10px">
-        <button class="btn sec" data-act="final" ${b.id ? "" : "disabled"}>${ic("print")} Final Bill PDF</button>
-        <button class="btn sec" data-act="rough" ${b.id ? "" : "disabled"}>${ic("file")} Rough Estimate</button></div>
-      ${b.id ? "" : '<div class="small muted" style="margin:-4px 4px 10px">PDFs are made by the laptop – available after this bill syncs.</div>'}
+      <div class="card"><h2>${ic("print")} Saved bills <span class="right">${b.docs.length}</span></h2>
+        ${b.docs.length ? b.docs.slice().reverse().map(d => `<div class="item"><div class="main"><div class="p">Bill • ${esc(fmtStamp(d.created))}
+          ${d.pending ? '<span class="pill local">not synced</span>' : ""}</div>
+          <div class="q">Total ${A.money(d.total)} • Paid ${A.money(d.paid)} • Balance ${A.money(d.balance)}</div></div>
+          <button class="btn sec small" data-viewdoc="${b.docs.indexOf(d)}">View</button>
+          <button class="x del" data-deldoc="${b.docs.indexOf(d)}">${ic("trash")}</button></div>`).join("")
+          : '<div class="muted small">No bill saved yet. Tap Generate Bill, check the preview and approve it.</div>'}
+        <button class="btn block" data-act="genbill" style="margin-top:10px">${ic("print")} Generate Bill</button>
+        ${b.no ? "" : '<div class="small muted" style="margin-top:6px">The bill number shows on the bill after this bill syncs with the laptop.</div>'}</div>
       <div class="btnrow"><button class="btn sec" data-act="share">${ic("share")} Share summary</button>
         <button class="btn ghost-danger" data-act="delbill">${ic("trash")} Delete bill</button></div>`;
 
@@ -612,7 +618,8 @@ var A = window.A || (window.A = {});
       for (let n = 0; n < b.files.length; n++) {
         const x = b.files[n], isImg = /\.(jpe?g|png|gif|webp|bmp|heic)$/i.test(x.name);
         const url = await A.fileUrl(x);
-        parts.push(`<div class="thumb" data-open="${n}" style="${isImg && url ? `background-image:url('${url}')` : ""}">${isImg ? "" : "PDF<br>" + esc(x.name.slice(0, 14))}
+        const label = isImg ? (url ? "" : "Photo<br><small>tap to load</small>") : "PDF<br>" + esc(x.name.slice(0, 14));
+        parts.push(`<div class="thumb" data-open="${n}" style="${isImg && url ? `background-image:url('${url}')` : ""}">${label}
           ${x.pending ? "" : ""}<button class="rm" data-rmf="${n}">×</button></div>`);
         x._url = url; x._img = isImg;
       }
@@ -663,6 +670,19 @@ var A = window.A || (window.A = {});
       }
       toast("Item deleted", "ok"); render();
     });
+    $$("[data-viewdoc]", v).forEach(btn => btn.onclick = async () => {
+      const d = b.docs[+btn.dataset.viewdoc];
+      toast("Opening bill…");
+      const rec = await A.getFileBlob(Object.assign({ doc: true }, d));
+      if (!rec) { toast("This bill isn't saved on this phone yet. Open the app on the shop Wi-Fi once and it downloads automatically.", "bad"); return; }
+      presentFile(rec.blob, d.name, "Saved bill • " + fmtStamp(d.created));
+    });
+    $$("[data-deldoc]", v).forEach(btn => btn.onclick = async () => {
+      const d = b.docs[+btn.dataset.deldoc];
+      if (!(await confirmDel("Saved bill of " + fmtStamp(d.created) + " (balance " + A.money(d.balance) + ").\nIt can be restored from the laptop's Recycle Bin.", "Delete saved bill"))) return;
+      if (d.pending) await A.cancelOp(d.op_seq); else await A.queue("delete_bill_doc", { doc_id: d.id });
+      toast("Saved bill deleted", "ok"); render();
+    });
     $$("[data-delpay]", v).forEach(btn => btn.onclick = async () => {
       const p = b.payments[+btn.dataset.delpay];
       if (!(await confirmDel(A.money(p.amount) + " received on " + A.fmtDate(p.date)))) return;
@@ -682,10 +702,12 @@ var A = window.A || (window.A = {});
       if (act === "deliv") deliverySheet(b);
       if (act === "delbill") deleteBill(b);
       if (act === "share") shareBill(b);
-      if (act === "final" || act === "rough") {
-        const base = await A.findServer();
-        if (!base) { toast("Connect to the shop Wi-Fi (laptop on) to make the PDF.", "bad"); return; }
-        window.open(await A.pdfUrl(b, act === "rough" ? "rough" : "final"), "_blank");
+      if (act === "genbill") {
+        if (a.dataset.busy) return;
+        a.dataset.busy = "1";
+        try { await generateBill(b); }
+        catch (err) { toast("Could not make the bill: " + (err.message || err), "bad"); }
+        finally { delete a.dataset.busy; }
       }
     });
   }
@@ -748,14 +770,77 @@ var A = window.A || (window.A = {});
       else { await navigator.clipboard.writeText(text); toast("Copied – paste it in WhatsApp", "ok"); }
     } catch (e) { /* cancelled */ }
   }
+  function fmtStamp(t) {
+    if (!t) return "";
+    const d = String(t).replace("T", " ");
+    return A.fmtDate(d.slice(0, 10)) + (d.length >= 16 ? " " + d.slice(11, 16) : "");
+  }
+
+  /* Generate Bill: preview first, save only when approved */
+  async function generateBill(b) {
+    const pv = await A.makeBillPdf(b, true);
+    const w = document.createElement("div"); w.className = "viewer preview";
+    w.innerHTML = `<div class="vbar"><span>Preview – check the bill</span><button data-cl>Cancel</button></div>
+      <div class="pages"></div>
+      <div class="pvbar"><button class="btn sec" data-cl2>Cancel</button><button class="btn" data-ok>${ic("check")} Approve &amp; Save</button></div>`;
+    pv.pages.forEach(c => $(".pages", w).appendChild(c));
+    document.body.appendChild(w);
+    const close = () => w.remove();
+    $("[data-cl]", w).onclick = close; $("[data-cl2]", w).onclick = close;
+    $("[data-ok]", w).onclick = async () => {
+      try {
+        const out = await A.makeBillPdf(b);
+        const fid = "doc-" + A.uuid();
+        await A.db.putFile({ fid, blob: out.blob, name: out.name, type: "application/pdf" });
+        await A.queue("add_bill_doc", { bill: A.bref(b), name: out.name, fid, size: out.blob.size,
+          total: b.total, paid: b.paid, balance: Math.max(0, A.round2(b.total - b.paid)) });
+        close();
+        toast("Bill saved – it will sync to the laptop", "ok");
+        render();
+        presentFile(out.blob, out.name, "Bill saved – print or share it now?");
+      } catch (err) { toast("Could not save the bill: " + (err.message || err), "bad"); }
+    };
+  }
+
+  /* a PDF (or any file) made or stored on the phone: share it (WhatsApp, Print…) or open / save it */
+  function presentFile(blob, name, title) {
+    const type = blob.type || (name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "");
+    const file = new File([blob], name, { type });
+    const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+    const btns = [];
+    if (canShare) btns.push({ text: "Share / Print (WhatsApp, Print…)", value: "share" });
+    btns.push({ text: "Open / Save to phone", value: "open", cls: canShare ? "sec" : "" });
+    btns.push({ text: "Close", value: null, cls: "sec" });
+    choose(title || name, name, btns).then(async v => {
+      if (v === "share") {
+        try { await navigator.share({ files: [file], title: name }); } catch (e) { /* cancelled */ }
+      } else if (v === "open") {
+        const url = URL.createObjectURL(file), link = document.createElement("a");
+        link.href = url; link.download = name; link.rel = "noopener";
+        document.body.appendChild(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+    });
+  }
   async function openFile(x) {
-    if (!x._url) { toast("This file is on the laptop. Connect to the shop Wi-Fi to view it.", "bad"); return; }
+    let rec = null;
+    if (x._url) rec = null; else {
+      toast("Loading file…");
+      rec = await A.getFileBlob(x);
+      if (!rec) { toast("This file isn't saved on this phone yet. Open the app on the shop Wi-Fi once and it downloads automatically.", "bad"); return; }
+      x._url = URL.createObjectURL(rec.blob);
+    }
     if (x._img) {
       const w = document.createElement("div"); w.className = "viewer";
-      w.innerHTML = `<div class="vbar"><span>${esc(x.name)}</span><button>Close</button></div><img src="${x._url}" alt="">`;
-      $("button", w).onclick = () => w.remove();
+      w.innerHTML = `<div class="vbar"><span>${esc(x.name)}</span><span><button data-sh>Share</button> <button data-cl>Close</button></span></div><img src="${x._url}" alt="">`;
+      $("[data-cl]", w).onclick = () => w.remove();
+      $("[data-sh]", w).onclick = async () => { const r = rec || await A.getFileBlob(x); if (r) presentFile(r.blob, x.name, x.name); };
+      $("img", w).onerror = () => { w.remove(); toast("This photo could not be opened.", "bad"); };
       document.body.appendChild(w);
-    } else window.open(x._url, "_blank");
+    } else {
+      const r = rec || await A.getFileBlob(x);
+      if (r) presentFile(r.blob, x.name, x.name);
+    }
   }
 
   /* ================= CUSTOMERS ================= */
@@ -765,7 +850,7 @@ var A = window.A || (window.A = {});
       <div id="cres" style="margin-top:10px"></div>`;
     function results() {
       const q = A.ui.cq.trim().toLowerCase(), qd = q.replace(/\D/g, "");
-      let buyers = A.state.model.customers.map(c => ({ c, bills: A.buyerBills(c.id) }));
+      let buyers = A.state.model.customers.map(c => ({ c, bills: A.buyerBills(c.id) })).filter(x => x.bills.length);   // buyers with no bills are only kept for name suggestions
       if (q) buyers = buyers.filter(x => x.c.name.toLowerCase().includes(q) || (qd.length >= 3 && x.c.phone.includes(qd)));
       else buyers.sort((a, b) => A.totals(b.bills).pending - A.totals(a.bills).pending);
       const row = x => {
@@ -775,7 +860,7 @@ var A = window.A || (window.A = {});
           <div class="amt"><div class="a1">${A.moneyShort(t.total)}</div><div class="a2" style="color:${t.pending > 0 ? "var(--danger)" : "var(--success)"}">${t.pending > 0 ? "Due " + A.moneyShort(t.pending) : "No dues"}</div></div></button>`;
       };
       $("#cres").innerHTML = buyers.length ? `<div class="section-title" style="margin-top:4px"><span>${q ? "Matching buyers" : "Buyers (most pending first)"}</span></div>
-        <div class="list">${buyers.slice(0, 150).map(row).join("")}</div>` : '<div class="empty">No matching buyer.</div>';
+        <div class="list">${buyers.slice(0, 150).map(row).join("")}</div>` : `<div class="empty">${q ? "No matching buyer." : "No buyers yet – they appear here once they have a bill."}</div>`;
       $$("[data-cust]").forEach(el => el.onclick = () => go("#customer/" + el.dataset.cust));
     }
     $("#cq", v).addEventListener("input", e => { A.ui.cq = e.target.value; results(); });
