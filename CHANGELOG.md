@@ -10,6 +10,8 @@
 - After **Restore**, the phone refreshes itself so data never gets mixed up.
 - Phone App page: **Allow through Windows Firewall** button, better choice of Wi-Fi address for the QR code, and other addresses listed.
 - The "Printed on…" line on laptop PDFs is no longer cut off.
+- Bills paid on more than one day show **PAID BEFORE** and **PAID NOW**. The footer line is blank unless you type one in Shop Details.
+- The bill window scrolls on short or high-scaling screens, so the items, payments and saved bills lists are never squeezed to just a header.
 
 ## 2.1.0
 - **Phone app sync built into the laptop app** (new *Phone App* page). The separate Sync program is no longer needed, and laptop screens refresh automatically when the phone syncs.

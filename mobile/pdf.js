@@ -212,7 +212,7 @@
       P.rect(ax, y, cols[4], sumH, strong ? PINK : null);
       if (left === "Thank you") { P.color(INK); P.font("bolditalic", 14, "times"); P.cell(x0 + 3, y, lw, sumH, left); }
       else if (left) { P.color(HAND); P.font("normal", 7.5); P.cell(x0 + 1.5, y, lw - 3, sumH, left); }
-      P.color(INK); P.font("bold", label.length > 6 ? 7.8 : 9.5); P.cell(lx, y, cols[3], sumH, label, "C");
+      P.color(INK); P.font("bold", label.length > 9 ? 6.6 : label.length > 6 ? 7.8 : 9.5); P.cell(lx, y, cols[3], sumH, label, "C");
       P.color(HAND); P.font("bold", strong ? 11 : 10);
       P.cell(ax, y, cols[4] - 1.5, sumH, amount(value), "R");
       return y + sumH;
@@ -252,7 +252,7 @@
       const h = P.h(9), y = P.H - P.m - h;
       P.rect(x0, y, w, h, PINK);
       P.color(INK); P.font("normal", 8);
-      P.cell(x0 + 3, y, w * 0.72, h, (shop.footer || "GOODS ONCE SOLD WILL NOT BE TAKEN BACK.").toUpperCase().slice(0, 90));
+      P.cell(x0 + 3, y, w * 0.72, h, (shop.footer || "").toUpperCase().slice(0, 90));
       P.font("bold", 9); P.cell(x0 + 3 + w * 0.72, y, w * 0.28 - 6, h, "E. & O. E.", "R");
       const d = new Date(), pad = n => String(n).padStart(2, "0");
       P.font("normal", 6.5); P.color(LINE);
@@ -294,7 +294,16 @@
     const no = b.no ? String(b.no).padStart(4, "0") : "new";
     const balance = Math.max(0, A.round2(b.total - b.paid));
     const prev = A.round2(A.buyerBills(b.customer_id).filter(x => x.key !== b.key).reduce((s, x) => s + x.pending, 0));
-    const summary = [["TOTAL", b.total, true], ["PAID", b.paid, false], ["BALANCE", balance, true]];
+    // PAID BEFORE + PAID NOW when money came in on more than one day (NOW = latest payment date)
+    let paidRows = [["PAID", b.paid, false]];
+    const pays = (b.payments || []).filter(p => p.date);
+    if (pays.length) {
+      const last = pays.map(p => p.date).sort().pop();
+      const now = A.round2(pays.filter(p => p.date === last).reduce((s, p) => s + Number(p.amount), 0));
+      const before = A.round2(b.paid - now);
+      if (now > 0 && before > 0) paidRows = [["PAID BEFORE", before, false], ["PAID NOW", now, false]];
+    }
+    const summary = [["TOTAL", b.total, true]].concat(paidRows, [["BALANCE", balance, true]]);
     if (prev > 0) summary.push(["PREV. BAL.", prev, false], ["NET DUE", A.round2(balance + prev), true]);
     const extra = [];
     if (b.challan) extra.push("Challan No: " + b.challan);

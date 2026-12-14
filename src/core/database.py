@@ -648,7 +648,7 @@ class Database:
         "shop_phone": "",
         "shop_gstin": "",
         "bill_paper": config.DEFAULT_BILL_PAPER,
-        "bill_footer": "GOODS ONCE SOLD WILL NOT BE TAKEN BACK.",
+        "bill_footer": "",
         "phone_sync": "on",
     }
 

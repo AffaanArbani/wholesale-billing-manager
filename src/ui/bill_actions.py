@@ -489,8 +489,13 @@ class BillWindow(Modal):
         ctk.CTkFrame(top, height=1, fg_color=C["border"]).grid(row=2, column=0, columnspan=3, sticky="ew")
 
         # ---- body ----
-        body = ctk.CTkFrame(self, fg_color=C["bg"], corner_radius=0)
+        # scrolls when the screen is too short (e.g. laptop with 125-150 % display scaling),
+        # so tables keep their rows instead of being squeezed to just a header
+        body = ctk.CTkScrollableFrame(self, fg_color=C["bg"], corner_radius=0,
+                                      scrollbar_button_color=C["border_strong"],
+                                      scrollbar_button_hover_color=C["text_light"])
         body.grid(row=1, column=0, sticky="nsew")
+        self.body = body
         body.grid_columnconfigure(0, weight=3)
         body.grid_columnconfigure(1, weight=2, minsize=330)
         body.grid_rowconfigure(0, weight=1)
@@ -584,7 +589,7 @@ class BillWindow(Modal):
             ("qty", "Qty", 70, "e", False),
             ("price", "Rate", 110, "e", False),
             ("amount", "Amount", 120, "e", False),
-        ], height=3, empty_text="No items")
+        ], height=6, empty_text="No items")
         self.items_table.grid(row=1, column=0, sticky="nsew", padx=1, pady=(0, 1))
         self.items_table.on_double(self.edit_item)
         self.items_table.tree.bind("<Delete>", lambda e: self.delete_item())
@@ -631,7 +636,7 @@ class BillWindow(Modal):
             ("date", "Date", 104, "w", False),
             ("amount", "Amount", 110, "e", False),
             ("note", "Note", 100, "w", True),
-        ], height=3, empty_text="No payment received yet")
+        ], height=4, empty_text="No payment received yet")
         self.pay_table.grid(row=1, column=0, sticky="nsew", padx=1)
         pf = ctk.CTkFrame(pay, fg_color="transparent")
         pf.grid(row=2, column=0, sticky="ew", padx=12, pady=(2, 8))
@@ -647,9 +652,9 @@ class BillWindow(Modal):
                               command=lambda: self._show_tab(self.tabs.get()))
         self.tabs.grid(row=0, column=0, sticky="w", padx=16, pady=(12, 0))
         self.att_panel = AttachmentsPanel(att, self.app, self.bill_id,
-                                          on_change=self._attachments_changed, height=3)
+                                          on_change=self._attachments_changed, height=4)
         self.att_panel.grid(row=1, column=0, sticky="nsew", padx=16, pady=(8, 12))
-        self.docs_panel = SavedBillsPanel(att, self.app, self.bill_id, height=3,
+        self.docs_panel = SavedBillsPanel(att, self.app, self.bill_id, height=4,
                                           before_generate=lambda: self._unsaved_guard("creating the bill"))
         self.docs_panel.grid(row=1, column=0, sticky="nsew", padx=16, pady=(8, 12))
         self._show_tab("Challan Files")

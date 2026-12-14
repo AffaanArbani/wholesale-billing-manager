@@ -254,7 +254,7 @@ class _Memo:
             pdf.set_xy(x + 1.5, y)
             pdf.cell(lw - 3, h, left_text)
         pdf.set_text_color(*INK)
-        pdf.set_font("Cond", "B", pdf.fs(8.5 if len(label) > 6 else 10))
+        pdf.set_font("Cond", "B", pdf.fs(7.5 if len(label) > 9 else 8.5 if len(label) > 6 else 10))
         pdf.set_xy(x + lw, y)
         pdf.cell(lab_w, h, label, align="C")
         pdf.set_text_color(*HAND)
@@ -272,7 +272,7 @@ class _Memo:
         pdf.set_text_color(*INK)
         pdf.set_font("Body", "", pdf.fs(8))
         pdf.set_xy(pdf.l_margin + 3, y)
-        terms = (self.st.get("bill_footer") or "GOODS ONCE SOLD WILL NOT BE TAKEN BACK.").upper()
+        terms = (self.st.get("bill_footer") or "").upper()      # blank unless the shop typed one
         pdf.cell(pdf.epw * 0.72, h, terms[:90])
         pdf.set_font("Body", "B", pdf.fs(9))
         pdf.cell(pdf.epw * 0.28 - 6, h, "E. & O. E.", align="R")
@@ -397,6 +397,19 @@ def rough_estimate_pdf(bill: dict, items: list, previous_balance: float, setting
     return out
 
 
+def _paid_rows(paid, payments):
+    """One PAID row, or PAID BEFORE + PAID NOW when money came in on more than one day
+    (PAID NOW = payments on the latest payment date)."""
+    pays = [p for p in (payments or []) if p.get("payment_date")]
+    if pays:
+        last = max(str(p["payment_date"]) for p in pays)
+        now = sum((money(p["amount"]) for p in pays if str(p["payment_date"]) == last), Decimal("0"))
+        before = paid - now
+        if now > 0 and before > 0:
+            return [("PAID BEFORE", before, False), ("PAID NOW", now, False)]
+    return [("PAID", paid, False)]
+
+
 def final_bill_pdf(bill: dict, items: list, settings: dict, payments=None, folder=None,
                    paper=None, previous_balance=0) -> Path:
     """BILL: memo-pad design with total, paid (installments listed), balance, older dues and challan no."""
@@ -404,7 +417,7 @@ def final_bill_pdf(bill: dict, items: list, settings: dict, payments=None, folde
     total, paid = money(bill["total"]), money(bill["paid"])
     balance = max(Decimal("0"), total - paid)
     prev = money(previous_balance or 0)
-    summary = [("TOTAL", total, True), ("PAID", paid, False), ("BALANCE", balance, True)]
+    summary = [("TOTAL", total, True)] + _paid_rows(paid, payments) + [("BALANCE", balance, True)]
     if prev > 0:
         summary += [("PREV. BAL.", prev, False), ("NET DUE", balance + prev, True)]
     extra = []
